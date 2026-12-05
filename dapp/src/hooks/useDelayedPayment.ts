@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { ethers } from 'ethers';
 import { DELAYED_PAYMENT_ABI, DEFAULT_CONTRACT_ADDRESS } from '../contracts/DelayedPaymentABI';
 import { PaymentRecord, UserRole } from '../types/payment';
-import { orbitService } from '../services/orbitService';
+import { ipfsLogService } from '../services/ipfsLogService';
 import { addresses } from '../contracts/addresses';
 
 declare global {
@@ -504,6 +504,7 @@ export function useDelayedPayment() {
       const cleanBeneficiary = ethers.utils.getAddress(params.beneficiary.trim());
       const amountWei = ethers.utils.parseEther(params.amountEth);
       let createdId = String(Math.floor(1000 + Math.random() * 9000));
+      let txHash: string | undefined;
 
       if (window.ethereum && isContractDeployed) {
         const provider = new ethers.providers.Web3Provider(window.ethereum);
@@ -516,6 +517,7 @@ export function useDelayedPayment() {
           cleanBeneficiary,
           params.agreementCID
         );
+        txHash = tx.hash;
         setLastTxHash(tx.hash);
         const receipt = await tx.wait();
 
@@ -555,7 +557,7 @@ export function useDelayedPayment() {
         saveLocalPayments([newRecord, ...payments]);
       }
 
-      await orbitService.addEvent({
+      await ipfsLogService.addEvent({
         paymentId: createdId,
         type: 'MILESTONE_STARTED',
         author: account || '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
@@ -564,6 +566,7 @@ export function useDelayedPayment() {
           shouldFund ? 'Fondeado 100%' : 'Pendiente de fondeo vía pay()'
         }).`,
         cidAttachment: params.agreementCID,
+        txHash,
       });
     } catch (err: any) {
       setError(err?.reason || err?.message || 'Error al ejecutar createPayment');
@@ -582,6 +585,7 @@ export function useDelayedPayment() {
 
     try {
       const addWei = ethers.utils.parseEther(amountEth);
+      let txHash: string | undefined;
 
       if (window.ethereum && isContractDeployed) {
         const provider = new ethers.providers.Web3Provider(window.ethereum);
@@ -589,6 +593,7 @@ export function useDelayedPayment() {
         const contract = new ethers.Contract(contractAddress, DELAYED_PAYMENT_ABI, signer);
 
         const tx = await contract.pay(paymentId, { value: addWei });
+        txHash = tx.hash;
         setLastTxHash(tx.hash);
         await tx.wait();
         await fetchPaymentsFromChain(account);
@@ -605,12 +610,13 @@ export function useDelayedPayment() {
         saveLocalPayments(updated);
       }
 
-      await orbitService.addEvent({
+      await ipfsLogService.addEvent({
         paymentId,
         type: 'PROGRESS_UPDATE',
         author: account || '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
         role: 'client',
         message: `Fondeo adicional ejecutado en el contrato mediante pay(): +${amountEth} ETH.`,
+        txHash,
       });
     } catch (err: any) {
       setError(err?.reason || err?.message || 'Error al ejecutar pay(paymentId)');
@@ -628,12 +634,14 @@ export function useDelayedPayment() {
     setTxPending(`Registrando entregable en Smart Contract para el pago #${paymentId.slice(0, 6)}...`);
 
     try {
+      let txHash: string | undefined;
       if (window.ethereum && isContractDeployed) {
         const provider = new ethers.providers.Web3Provider(window.ethereum);
         const signer = provider.getSigner();
         const contract = new ethers.Contract(contractAddress, DELAYED_PAYMENT_ABI, signer);
 
         const tx = await contract.submitDeliverable(paymentId, deliverableCID);
+        txHash = tx.hash;
         setLastTxHash(tx.hash);
         await tx.wait();
         await fetchPaymentsFromChain(account);
@@ -649,13 +657,14 @@ export function useDelayedPayment() {
         saveLocalPayments(updated);
       }
 
-      await orbitService.addEvent({
+      await ipfsLogService.addEvent({
         paymentId,
         type: 'DELIVERABLE_SUBMITTED',
         author: account || '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
         role: 'provider',
         message: `Entregable de hito anclado en IPFS y registrado en el contrato (submitDeliverable).`,
         cidAttachment: deliverableCID,
+        txHash,
       });
     } catch (err: any) {
       setError(err?.reason || err?.message || 'Error al ejecutar submitDeliverable');
@@ -678,6 +687,7 @@ export function useDelayedPayment() {
 
     try {
       const splitWei = ethers.utils.parseEther(splitAmountEth);
+      let txHash: string | undefined;
 
       if (window.ethereum && isContractDeployed) {
         const provider = new ethers.providers.Web3Provider(window.ethereum);
@@ -685,6 +695,7 @@ export function useDelayedPayment() {
         const contract = new ethers.Contract(contractAddress, DELAYED_PAYMENT_ABI, signer);
 
         const tx = await contract.splitAndApproveMilestone(paymentId, { value: splitWei });
+        txHash = tx.hash;
         setLastTxHash(tx.hash);
         await tx.wait();
         await fetchPaymentsFromChain(account);
@@ -749,13 +760,14 @@ export function useDelayedPayment() {
         }
       }
 
-      await orbitService.addEvent({
+      await ipfsLogService.addEvent({
         paymentId,
         type: 'PROGRESS_UPDATE',
         author: account || '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
         role: 'client',
         message: `Hito aprobado y dividido por ${splitAmountEth} ETH (splitAndApproveMilestone). Sub-pago habilitado para claim inmediato.`,
         cidAttachment: deliverableCID,
+        txHash,
       });
     } catch (err: any) {
       setError(err?.reason || err?.message || 'Error al ejecutar splitAndApproveMilestone');
@@ -773,12 +785,14 @@ export function useDelayedPayment() {
     setTxPending(`Reclamando fondos en Escrow para el token #${paymentId.slice(0, 6)} (claim)...`);
 
     try {
+      let txHash: string | undefined;
       if (window.ethereum && isContractDeployed) {
         const provider = new ethers.providers.Web3Provider(window.ethereum);
         const signer = provider.getSigner();
         const contract = new ethers.Contract(contractAddress, DELAYED_PAYMENT_ABI, signer);
 
         const tx = await contract.claim(paymentId);
+        txHash = tx.hash;
         setLastTxHash(tx.hash);
         await tx.wait();
         await fetchPaymentsFromChain(account);
@@ -787,12 +801,13 @@ export function useDelayedPayment() {
         saveLocalPayments(updated);
       }
 
-      await orbitService.addEvent({
+      await ipfsLogService.addEvent({
         paymentId,
         type: 'PROGRESS_UPDATE',
         author: account || '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
         role: 'provider',
         message: `Fondos reclamados exitosamente mediante claim(#${paymentId}). Token ERC-721 quemado.`,
+        txHash,
       });
     } catch (err: any) {
       setError(err?.reason || err?.message || 'Error al ejecutar claim');
@@ -809,21 +824,24 @@ export function useDelayedPayment() {
     setError(null);
     setTxPending(`Ejecutando slashPayer(#${paymentId.slice(0, 6)}) por impago tras vencimiento...`);
     try {
+      let txHash: string | undefined;
       if (window.ethereum && isContractDeployed) {
         const provider = new ethers.providers.Web3Provider(window.ethereum);
         const signer = provider.getSigner();
         const contract = new ethers.Contract(contractAddress, DELAYED_PAYMENT_ABI, signer);
         const tx = await contract.slashPayer(paymentId);
+        txHash = tx.hash;
         setLastTxHash(tx.hash);
         await tx.wait();
         await fetchPaymentsFromChain(account);
       }
-      await orbitService.addEvent({
+      await ipfsLogService.addEvent({
         paymentId,
         type: 'DISPUTE_NOTE',
         author: account || '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
         role: 'provider',
         message: `Deudor penalizado mediante slashPayer(#${paymentId}) por vencimiento sin fondeo completo.`,
+        txHash,
       });
     } catch (err: any) {
       setError(err?.reason || err?.message || 'Error al ejecutar slashPayer');

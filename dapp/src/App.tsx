@@ -4,7 +4,7 @@ import { useDelayedPayment } from './hooks/useDelayedPayment';
 import { Navbar } from './components/Navbar';
 import { ClientDashboard } from './components/ClientDashboard';
 import { ProviderDashboard } from './components/ProviderDashboard';
-import { OrbitTimeline } from './components/OrbitTimeline';
+import { IpfsActivityTimeline } from './components/IpfsActivityTimeline';
 import { SplitApproveModal } from './components/SplitApproveModal';
 import { FundPaymentModal } from './components/FundPaymentModal';
 import { NFTBadgeModal } from './components/NFTBadgeModal';
@@ -39,7 +39,7 @@ export function App() {
   const [fundTarget, setFundTarget] = useState<PaymentRecord | null>(null);
   const [splitTarget, setSplitTarget] = useState<PaymentRecord | null>(null);
   const [nftTarget, setNftTarget] = useState<PaymentRecord | null>(null);
-  const [orbitFilterId, setOrbitFilterId] = useState<string>('ALL');
+  const [logFilterId, setLogFilterId] = useState<string>('ALL');
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
@@ -92,7 +92,7 @@ export function App() {
         )}
       </div>
 
-      {/* Layout Principal B2B: Panel de Rol (8 cols) + Feed Colaborativo OrbitDB (4 cols) */}
+      {/* Layout Principal B2B: Panel de Rol (8 cols) + Feed de Actividad IPFS (4 cols) */}
       <main className="mx-auto flex-1 w-full max-w-7xl px-4 py-6 sm:px-6">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-8">
@@ -104,7 +104,7 @@ export function App() {
                 onOpenFundModal={(p) => setFundTarget(p)}
                 onOpenSplitModal={(p) => setSplitTarget(p)}
                 onOpenNftModal={(p) => setNftTarget(p)}
-                onSelectPaymentForOrbit={(id) => setOrbitFilterId(id)}
+                onSelectPaymentForLog={(id) => setLogFilterId(id)}
               />
             ) : (
               <ProviderDashboard
@@ -114,19 +114,19 @@ export function App() {
                 onClaimPayment={claimPayment}
                 onSlashPayer={slashPayer}
                 onOpenNftModal={(p) => setNftTarget(p)}
-                onSelectPaymentForOrbit={(id) => setOrbitFilterId(id)}
+                onSelectPaymentForLog={(id) => setLogFilterId(id)}
               />
             )}
           </div>
 
-          {/* Columna Lateral P2P OrbitDB EventLog */}
+          {/* Columna Lateral IPFS Activity Log (Kubo MFS) */}
           <div className="lg:col-span-4">
-            <OrbitTimeline
+            <IpfsActivityTimeline
               account={account}
               role={role}
               payments={payments}
-              selectedPaymentId={orbitFilterId}
-              onSelectPaymentId={setOrbitFilterId}
+              selectedPaymentId={logFilterId}
+              onSelectPaymentId={setLogFilterId}
             />
           </div>
         </div>

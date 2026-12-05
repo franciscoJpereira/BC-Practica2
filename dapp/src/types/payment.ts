@@ -1,6 +1,6 @@
 export type UserRole = 'client' | 'provider';
 
-export type OrbitEventType =
+export type ActivityEventType =
   | 'MILESTONE_STARTED'
   | 'PROGRESS_UPDATE'
   | 'DELIVERABLE_SUBMITTED'
@@ -24,15 +24,18 @@ export interface PaymentRecord {
   parentPaymentId?: string;
 }
 
-export interface OrbitLogEntry {
-  hash: string;
+export interface IpfsLogEntry {
+  cid: string;
+  prevCid?: string;
   paymentId: string;
-  type: OrbitEventType;
+  type: ActivityEventType;
   author: string;
   role: UserRole;
   message: string;
   cidAttachment?: string;
+  txHash?: string;
   timestamp: number;
+  persistedOnIpfs?: boolean;
 }
 
 export interface IpfsUploadResult {

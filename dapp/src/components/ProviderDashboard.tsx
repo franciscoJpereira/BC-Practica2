@@ -23,7 +23,7 @@ interface ProviderDashboardProps {
   onClaimPayment: (paymentId: string) => Promise<void>;
   onSlashPayer: (paymentId: string) => Promise<void>;
   onOpenNftModal: (payment: PaymentRecord) => void;
-  onSelectPaymentForOrbit: (paymentId: string) => void;
+  onSelectPaymentForLog: (paymentId: string) => void;
 }
 
 export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
@@ -33,7 +33,7 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
   onClaimPayment,
   onSlashPayer,
   onOpenNftModal,
-  onSelectPaymentForOrbit,
+  onSelectPaymentForLog,
 }) => {
   const [onlyMyBeneficiary, setOnlyMyBeneficiary] = useState<boolean>(false);
   const [draftCids, setDraftCids] = useState<Record<string, string>>({});
@@ -293,10 +293,10 @@ export const ProviderDashboard: React.FC<ProviderDashboardProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => onSelectPaymentForOrbit(payment.id)}
+                    onClick={() => onSelectPaymentForLog(payment.id)}
                     className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-700"
                   >
-                    Ver Hilo OrbitDB
+                    Ver Hilo IPFS
                   </button>
                 </div>
 

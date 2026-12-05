@@ -29,7 +29,7 @@ interface ClientDashboardProps {
   onOpenFundModal: (payment: PaymentRecord) => void;
   onOpenSplitModal: (payment: PaymentRecord) => void;
   onOpenNftModal: (payment: PaymentRecord) => void;
-  onSelectPaymentForOrbit: (paymentId: string) => void;
+  onSelectPaymentForLog: (paymentId: string) => void;
 }
 
 export const ClientDashboard: React.FC<ClientDashboardProps> = ({
@@ -39,7 +39,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   onOpenFundModal,
   onOpenSplitModal,
   onOpenNftModal,
-  onSelectPaymentForOrbit,
+  onSelectPaymentForLog,
 }) => {
   const [beneficiary, setBeneficiary] = useState<string>(
     '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
@@ -414,10 +414,10 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onSelectPaymentForOrbit(payment.id)}
+                      onClick={() => onSelectPaymentForLog(payment.id)}
                       className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-700"
                     >
-                      Filtrar en OrbitDB Log
+                      Filtrar en IPFS Log
                     </button>
                   </div>
 

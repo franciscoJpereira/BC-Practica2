@@ -99,7 +99,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Liquidación programable por hitos · IPFS Kubo &amp; OrbitDB P2P
+              Liquidación programable por hitos · IPFS Kubo
             </p>
           </div>
         </div>

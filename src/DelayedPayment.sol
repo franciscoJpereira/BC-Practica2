@@ -2,8 +2,6 @@
 pragma solidity ^0.8.34;
 
 
-import {ERC721,IERC721Errors} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
-
 /*
     @dev error interface for DelayPayment contract.
 */
@@ -38,11 +36,18 @@ interface PaymentErrors {
     error DisputedPayment(uint256 paymentId);
 
     error NotInTime();
+
+    error PaymentNotFound(uint256 paymentId);
+
+    error AlreadyClaimed(uint256 paymentId);
+
+    error InvalidBeneficiary();
 }
 
-contract DelayPayment is ERC721 {
+contract DelayPayment {
 
     struct Payment {
+        address debtor;
         address beneficiary;
         uint256 amount;
         uint256 payed;
@@ -54,6 +59,12 @@ contract DelayPayment is ERC721 {
 
         bool approved;
         bool disputed;
+        bool claimed;
+        bool wasSlashed;
+
+        //Cross-debt links (0 = unlinked)
+        uint256 paidWithPaymentId;
+        uint256 paysPaymentId;
     }
 
     event NewPayment(address _beneficiary, address _debtor, uint256 indexed _id);
@@ -62,6 +73,7 @@ contract DelayPayment is ERC721 {
     event DeliverableSubmitted(uint256 indexed _paymentId, string deliverableCID);
     event MilestoneApproved(uint256 indexed originalPaymentId, uint256 indexed milestonePaymentId, uint256 amount, string deliverableCID);
     event DisputedPayment(uint256 indexed paymentId, address beneficiary);
+    event BeneficiaryTransferred(uint256 indexed _paymentId, address indexed _from, address indexed _to);
 
     mapping(uint256 => Payment) public payments;
     mapping(address => uint256 slashedPayments) public slashed;
@@ -69,9 +81,30 @@ contract DelayPayment is ERC721 {
     //Used to generate unique IDs for the different payments
     uint256 private counter;
 
-    constructor() ERC721("DelayedPayments", "DPA") payable {
+    constructor() payable {
         counter = 0;
     }
+
+    /*
+        @dev checks that _paymentId exists.
+    */
+    modifier paymentExists(uint256 _paymentId) {
+        if (payments[_paymentId].debtor == address(0)) {
+            revert PaymentErrors.PaymentNotFound(_paymentId);
+        }
+        _;
+    }
+
+    /*
+        @dev checks that _paymentId has not been claimed/settled yet.
+    */
+    modifier notClaimed(uint256 _paymentId) {
+        if (payments[_paymentId].claimed) {
+            revert PaymentErrors.AlreadyClaimed(_paymentId);
+        }
+        _;
+    }
+
     /*
         @dev checks that _debtor has no unpayed debts.
     */
@@ -86,17 +119,13 @@ contract DelayPayment is ERC721 {
         @dev checks that _beneficiary is the receiver of the payment
     */
     modifier isBeneficiary(address _ben, uint256 _paymentId) {
-        //Check that the payment exists
-        ownerOf(_paymentId);
+        if (payments[_paymentId].debtor == address(0)) {
+            revert PaymentErrors.PaymentNotFound(_paymentId);
+        }
         if (payments[_paymentId].beneficiary != _ben) {
             revert PaymentErrors.NotBeneficiary(_ben,_paymentId);
         }
         _;
-    }
-
-    function tokenURI(uint256 _paymentID) override public view returns(string memory) {
-        ownerOf(_paymentID);
-        return string.concat("ipfs://", payments[_paymentID].agreementCID);
     }
 
     /*
@@ -109,20 +138,14 @@ contract DelayPayment is ERC721 {
             revert PaymentErrors.NotInTime();
         }
         uint256 _id = uint256(keccak256(abi.encodePacked(msg.sender, counter)));
-        payments[_id] = Payment(
-            {
-            beneficiary: _beneficiary,
-            amount: _amount,
-            dueTime: uint48(_dueTime),
-            payed: 0,
-            agreementCID: _agreementCID,
-            deliverableCID: "",
-            approved: false,
-            disputed: false
-            });
+        Payment storage p = payments[_id];
+        p.debtor = _debtor;
+        p.beneficiary = _beneficiary;
+        p.amount = _amount;
+        p.dueTime = uint48(_dueTime);
+        p.agreementCID = _agreementCID;
         counter += 1;
-        emit NewPayment(_beneficiary, msg.sender, _id);
-        _safeMint(msg.sender, _id);
+        emit NewPayment(_beneficiary, _debtor, _id);
         return _id;
     }
 
@@ -149,9 +172,9 @@ contract DelayPayment is ERC721 {
             - _paymentId is the Id of the payment to be splited
             - _amount is the amount to be used to create a new payment
     */
-    function _splitPayment(uint256 _paymentId, uint256 _amount) internal returns(uint256) {
-        address _owner = ownerOf(_paymentId);
+    function _splitPayment(uint256 _paymentId, uint256 _amount) internal paymentExists(_paymentId) notClaimed(_paymentId) returns(uint256) {
         Payment storage _original = payments[_paymentId];
+        address _owner = _original.debtor;
         if (_original.disputed) {
             revert PaymentErrors.DisputedPayment(_paymentId);
         }
@@ -177,9 +200,13 @@ contract DelayPayment is ERC721 {
             - msg.sender must be the beneficiary of Payment[_withId]
             - msg.sender must be the owner of Payment[_paymentId]
     */
-    function payWithPayment(uint256 _withId, uint256 _paymentId) public {
-        address _owner = ownerOf(_paymentId);
-        ownerOf(_withId);
+    function payWithPayment(uint256 _withId, uint256 _paymentId)
+        public
+        paymentExists(_paymentId)
+        notClaimed(_paymentId)
+        paymentExists(_withId)
+        notClaimed(_withId)
+    {
         Payment storage _payment = payments[_paymentId];
         Payment memory _original = payments[_withId];
         if (msg.sender != _original.beneficiary) {
@@ -187,7 +214,7 @@ contract DelayPayment is ERC721 {
         }
         if (_original.approved) {
             _splitPayment(_withId, _payment.amount);
-            _burn(_paymentId);
+            _payment.claimed = true;
             if (slashed[msg.sender] > 0) {
                 slashed[msg.sender] -= 1;
             }
@@ -208,12 +235,11 @@ contract DelayPayment is ERC721 {
             - _paymentId must exist
 
     */
-    function pay(uint256 _paymentId) public payable {
-        address _owner = ownerOf(_paymentId);
-        if (_owner != msg.sender) {
+    function pay(uint256 _paymentId) public payable paymentExists(_paymentId) notClaimed(_paymentId) {
+        Payment storage payment = payments[_paymentId];
+        if (payment.debtor != msg.sender) {
             revert PaymentErrors.NotYourDebt(msg.sender,_paymentId);
         }
-        Payment storage payment = payments[_paymentId];
         if (msg.value > (payment.amount - payment.payed)) {
             revert PaymentErrors.OverpaymentError(msg.value, payment.amount - payment.payed);
         }
@@ -233,9 +259,9 @@ contract DelayPayment is ERC721 {
             - Payment.beneficiary must be equal msg.sender
             - _amount must be <= to Payment.payed
     */
-    function claim(uint256 _paymentId) public {
-        address _owner = ownerOf(_paymentId);
-        Payment memory payment = payments[_paymentId];
+    function claim(uint256 _paymentId) public paymentExists(_paymentId) notClaimed(_paymentId) {
+        Payment storage payment = payments[_paymentId];
+        address _owner = payment.debtor;
         if (payment.beneficiary != msg.sender) {
             revert PaymentErrors.NotBeneficiary(msg.sender, _paymentId);
         }
@@ -247,7 +273,7 @@ contract DelayPayment is ERC721 {
         }
         bool delivered = bytes(payment.deliverableCID).length > 0;
         if (payment.approved || (payment.dueTime <= block.timestamp && delivered)) {
-            _burn(_paymentId);
+            payment.claimed = true;
             (bool success, ) = msg.sender.call{value: payment.amount}("");
             require(success);
             if (slashed[_owner] > 0) {
@@ -267,9 +293,9 @@ contract DelayPayment is ERC721 {
         - Requirements
             - _paymentId must be past due and unpayed
     */
-    function slashPayer(uint256 _paymentId) public {
-        address _owner = ownerOf(_paymentId);
+    function slashPayer(uint256 _paymentId) public paymentExists(_paymentId) notClaimed(_paymentId) {
         Payment memory _payment = payments[_paymentId];
+        address _owner = _payment.debtor;
         if (_payment.payed == _payment.amount) {
             revert PaymentErrors.Payed(_paymentId);
         }
@@ -288,32 +314,31 @@ contract DelayPayment is ERC721 {
     }
 
     /*
-        @dev override of ERC721 _update method. Calls the original _update for creating
-        and modifying payments when it is not a transfer.
-        Transfering a payment means transfering the rights to claim it later.
+        @dev allows the current beneficiary to transfer their rights to claim a payment
+        to a new beneficiary while keeping the debtor unchanged.
     */
-    function _update(address _to, uint256 _paymentId, address _auth) internal override returns(address addr) {
-        address owner = _ownerOf(_paymentId);
-        if (owner == address(0)) {
-            return super._update(_to, _paymentId, _auth);
+    function transferBeneficiary(uint256 _paymentId, address _newBeneficiary)
+        external
+        paymentExists(_paymentId)
+        notClaimed(_paymentId)
+        isBeneficiary(msg.sender, _paymentId)
+    {
+        if (_newBeneficiary == address(0)) {
+            revert PaymentErrors.InvalidBeneficiary();
         }
-        if (_to != address(0)) {
-            //Modification of beneficiary
-            Payment storage payment = payments[_paymentId];
-            if (msg.sender != payment.beneficiary) {
-                revert PaymentErrors.NotBeneficiary(msg.sender, _paymentId);
-            }
-            payments[_paymentId].beneficiary = _to;
-            return _to;
+        if (payments[_paymentId].disputed) {
+            revert PaymentErrors.DisputedPayment(_paymentId);
         }
-        return super._update(_to, _paymentId, _auth);
+        address previousBeneficiary = payments[_paymentId].beneficiary;
+        payments[_paymentId].beneficiary = _newBeneficiary;
+        emit BeneficiaryTransferred(_paymentId, previousBeneficiary, _newBeneficiary);
     }
 
 
     /*
         @dev submits a deliverable to a Payment, setting the corresponding Payment.deliverableCID field
     */
-    function submitDeliverable(uint256 _paymentId, string calldata _deliverableCID) external isBeneficiary(msg.sender, _paymentId) {
+    function submitDeliverable(uint256 _paymentId, string calldata _deliverableCID) external notClaimed(_paymentId) isBeneficiary(msg.sender, _paymentId) {
         payments[_paymentId].deliverableCID = _deliverableCID;
         emit DeliverableSubmitted(_paymentId, _deliverableCID);
     }
@@ -322,11 +347,11 @@ contract DelayPayment is ERC721 {
         @dev the debtor of a payment approves a deliverable and aplits the payment for the given amount in an approved
         fashion. The amount is passed as the payment given by the debtor
     */
-    function splitAndApproveMilestone(uint256 _paymentId) external payable {
-        if (msg.sender != ownerOf(_paymentId)) {
+    function splitAndApproveMilestone(uint256 _paymentId) external payable paymentExists(_paymentId) notClaimed(_paymentId) {
+        Payment storage payment = payments[_paymentId];
+        if (msg.sender != payment.debtor) {
             revert PaymentErrors.NotYourDebt(msg.sender, _paymentId);
         }
-        Payment storage payment = payments[_paymentId];
         uint256 newId = _splitPayment(_paymentId, msg.value);
         pay(newId);
         Payment storage newPayment = payments[newId];
@@ -340,12 +365,11 @@ contract DelayPayment is ERC721 {
         @dev the debtor can dispute a Payment that has a deliverable in order to stop the payment from happening
         a payment may only be disputted if the debtor fully pays it before disputting it
     */
-    function disputePayment(uint256 _paymentId) external {
-        address owner = ownerOf(_paymentId);
-        if (owner != msg.sender) {
+    function disputePayment(uint256 _paymentId) external paymentExists(_paymentId) notClaimed(_paymentId) {
+        Payment memory payment = payments[_paymentId];
+        if (payment.debtor != msg.sender) {
             revert PaymentErrors.NotYourDebt(msg.sender,_paymentId);
         }
-        Payment memory payment = payments[_paymentId];
         if (payment.payed < payment.amount) {
             revert PaymentErrors.Unpayed(_paymentId);
         }
@@ -356,9 +380,8 @@ contract DelayPayment is ERC721 {
     /*
         @dev reverts the payment dispute status to undisputed
     */
-    function undisputePayment(uint256 _paymentId) external {
-        address owner = ownerOf(_paymentId);
-        if (owner != msg.sender) {
+    function undisputePayment(uint256 _paymentId) external paymentExists(_paymentId) notClaimed(_paymentId) {
+        if (payments[_paymentId].debtor != msg.sender) {
             revert PaymentErrors.NotYourDebt(msg.sender,_paymentId);
         }
         payments[_paymentId].disputed = false;

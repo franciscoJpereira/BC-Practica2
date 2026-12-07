@@ -58,6 +58,17 @@ interface PaymentErrors {
     error PaymentAlreadyLinked(uint256 paymentId);
 
     error PaymentNotEligibleForCrossPay(uint256 paymentId);
+
+    //Guarantor errors
+    error GuarantorAlreadyAssigned(uint256 paymentId);
+
+    error InvalidGuarantor();
+
+    error NoGuarantor(uint256 paymentId);
+
+    error PaymentAlreadySettled();
+
+    error ZeroGuaranteeAmount();
 }
 
 contract DelayPayment {
@@ -81,6 +92,10 @@ contract DelayPayment {
         //Cross-debt links (0 = unlinked)
         uint256 paidWithPaymentId;
         uint256 paysPaymentId;
+
+        //Guarantor (address(0) = no guarantor)
+        address guarantor;
+        uint256 guarantor_amount;
     }
 
     event NewPayment(address indexed _beneficiary, address indexed _debtor, uint256 indexed _id);
@@ -94,6 +109,12 @@ contract DelayPayment {
     event DisputedPayment(uint256 indexed paymentId, address indexed beneficiary);
     event UndisputedPayment(uint256 indexed paymentId, address indexed beneficiary);
     event CrossDebtSettled(uint256 indexed _withId, uint256 indexed _settledPaymentId, uint256 indexed _linkedPaymentId, address _newBeneficiary);
+
+    //Guarantor events
+    event GuarantorAssigned(uint256 indexed paymentId, address indexed guarantor, uint256 amount);
+    event GuaranteeRefunded(uint256 indexed paymentId, address indexed guarantor, uint256 amount);
+    event GuaranteeExecuted(uint256 indexed paymentId, address indexed guarantor, address indexed claimant, uint256 amount);
+    event DisputeSettled(uint256 indexed paymentId, address indexed claimant, uint256 totalAmount);
 
     mapping(uint256 => Payment) public payments;
     mapping(address => uint256 slashedPayments) public slashed;
@@ -314,6 +335,9 @@ contract DelayPayment {
             require(success);
         }
 
+        // The settled debt no longer needs backing: return the guarantee (if any)
+        _refundGuarantee(_paymentId);
+
         emit CrossDebtSettled(_withId, _paymentId, linkedPaymentId, targetBeneficiary);
         return linkedPaymentId;
     }
@@ -379,6 +403,9 @@ contract DelayPayment {
             (bool success, ) = msg.sender.call{value: payment.amount}("");
             require(success);
             emit PaymentClaimed(_paymentId, msg.sender, payment.amount);
+
+            // Return the guarantee to the guarantor (if any)
+            _refundGuarantee(_paymentId);
             return;
         }
         if (payment.dueTime > block.timestamp) {
@@ -568,5 +595,85 @@ contract DelayPayment {
         }
         payment.disputed = false;
         emit UndisputedPayment(_paymentId, payment.beneficiary);
+    }
+
+    /*
+        @dev assigns a single guarantor to a payment, locking msg.value as the guarantee.
+
+        - Requirements
+            - the payment must exist, not be claimed, not be disputed and not be fully paid
+            - the payment must not already have a guarantor
+            - the guarantor can be neither the debtor nor the beneficiary
+            - msg.value must be greater than 0
+    */
+    function addGuarantor(uint256 _paymentId) external payable paymentExists(_paymentId) notClaimed(_paymentId) {
+        Payment storage p = payments[_paymentId];
+
+        if (p.disputed || p.payed == p.amount) {
+            revert PaymentErrors.PaymentAlreadySettled();
+        }
+        if (p.guarantor != address(0)) {
+            revert PaymentErrors.GuarantorAlreadyAssigned(_paymentId);
+        }
+        if (msg.sender == p.debtor || msg.sender == p.beneficiary) {
+            revert PaymentErrors.InvalidGuarantor();
+        }
+        if (msg.value == 0) {
+            revert PaymentErrors.ZeroGuaranteeAmount();
+        }
+
+        p.guarantor = msg.sender;
+        p.guarantor_amount = msg.value;
+
+        emit GuarantorAssigned(_paymentId, msg.sender, msg.value);
+    }
+
+    /*
+        @dev the beneficiary of a disputed payment executes the guarantee: receives the escrowed
+        funds of the payment plus the guarantor's deposit, and the payment is closed.
+
+        - Requirements
+            - caller must be the beneficiary of _paymentId
+            - the payment must be disputed and have a guarantor
+    */
+    function executeGuarantee(uint256 _paymentId) external paymentExists(_paymentId) notClaimed(_paymentId) isBeneficiary(msg.sender, _paymentId) {
+        Payment storage payment = payments[_paymentId];
+        if (!payment.disputed) {
+            revert PaymentErrors.NotDisputed(_paymentId);
+        }
+        if (payment.guarantor == address(0)) {
+            revert PaymentErrors.NoGuarantor(_paymentId);
+        }
+
+        // Effects before interactions
+        payment.claimed = true;
+        uint256 escrowed = payment.payed;
+        uint256 guarantee = payment.guarantor_amount;
+        payment.guarantor_amount = 0;
+
+        if (escrowed > 0) {
+            (bool success, ) = msg.sender.call{value: escrowed}("");
+            require(success);
+        }
+        if (guarantee > 0) {
+            (bool executed, ) = msg.sender.call{value: guarantee}("");
+            require(executed, "Guarantee execution failed");
+            emit GuaranteeExecuted(_paymentId, payment.guarantor, msg.sender, guarantee);
+        }
+        emit DisputeSettled(_paymentId, msg.sender, escrowed + guarantee);
+    }
+
+    /*
+        @dev returns the deposit to the guarantor of _paymentId, if it has one
+    */
+    function _refundGuarantee(uint256 _paymentId) internal {
+        Payment storage payment = payments[_paymentId];
+        uint256 guarantee = payment.guarantor_amount;
+        if (payment.guarantor != address(0) && guarantee > 0) {
+            payment.guarantor_amount = 0;
+            (bool refunded, ) = payment.guarantor.call{value: guarantee}("");
+            require(refunded, "Guarantor refund failed");
+            emit GuaranteeRefunded(_paymentId, payment.guarantor, guarantee);
+        }
     }
 }

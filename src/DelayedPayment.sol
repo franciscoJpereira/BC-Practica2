@@ -9,6 +9,7 @@ interface PaymentErrors {
 
     //Payments should not be overpayed
     error OverpaymentError(uint256 amount, uint256 owed);
+    error UnderpaymentError(uint256 amount, uint256 owed);
 
     //Payments that can't yet be reclaimed
     error UnmaturedPayment(uint256 dueTime);
@@ -281,7 +282,7 @@ contract DelayPayment {
 
         uint256 targetAmount = _payment.amount;
         if (_with.amount < targetAmount) {
-            revert PaymentErrors.OverpaymentError(targetAmount, _with.amount);
+            revert PaymentErrors.UnderpaymentError(targetAmount, _with.amount);
         }
 
         address targetBeneficiary = _payment.beneficiary;
@@ -289,10 +290,11 @@ contract DelayPayment {
             uint256 fundedPortion = _with.payed >= targetAmount ? targetAmount : _with.payed;
             _with.payed -= fundedPortion;
             linkedPaymentId = _splitPayment(_withId, targetAmount, targetBeneficiary);
-            Payment storage linked = payments[linkedPaymentId];
+            Payment memory linked = payments[linkedPaymentId];
             linked.payed = fundedPortion;
             linked.approved = _with.approved;
             linked.deliverableCID = _with.deliverableCID;
+            payments[linkedPaymentId] = linked;
         } else {
             linkedPaymentId = _withId;
             _with.beneficiary = targetBeneficiary;

@@ -199,25 +199,29 @@ contract DelayPayment {
     }
 
     /*
-        @dev reduces the amount owed to Payment[_paymentId] and creates a new
-        payment with the given amount.
-        Only payments with a deliverable been approved can be splitted
+        @dev reduces the amount owed on Payment[_paymentId] and creates a new
+        payment with the given amount and beneficiary.
 
         - Arguments
-            - _paymentId is the Id of the payment to be splited
+            - _paymentId is the Id of the payment to be split
             - _amount is the amount to be used to create a new payment
+            - _newBeneficiary is the beneficiary of the newly created split payment
     */
-    function _splitPayment(uint256 _paymentId, uint256 _amount) internal paymentExists(_paymentId) notClaimed(_paymentId) returns(uint256) {
+    function _splitPayment(uint256 _paymentId, uint256 _amount, address _newBeneficiary) internal paymentExists(_paymentId) notClaimed(_paymentId) returns(uint256) {
         Payment storage _original = payments[_paymentId];
         address _owner = _original.debtor;
         if (_original.disputed) {
             revert PaymentErrors.DisputedPayment(_paymentId);
         }
+        if (_amount == 0) {
+            revert PaymentErrors.InvalidAmount();
+        }
         if (_amount > _original.amount) {
             revert PaymentErrors.OverpaymentError(_amount, _original.amount);
         }
-        uint256 newId = _createPayment(_owner, _original.dueTime, _amount, _original.beneficiary, _original.agreementCID);
+        uint256 newId = _createPayment(_owner, _original.dueTime, _amount, _newBeneficiary, _original.agreementCID);
         _original.amount = _original.amount - _amount;
+        emit SplitPayment(_paymentId, newId, _owner, _amount);
         return newId;
     }
 
@@ -236,26 +240,82 @@ contract DelayPayment {
             - msg.sender must be the owner of Payment[_paymentId]
     */
     function payWithPayment(uint256 _withId, uint256 _paymentId)
-        public
+        external
         paymentExists(_paymentId)
         notClaimed(_paymentId)
         paymentExists(_withId)
         notClaimed(_withId)
+        returns (uint256 linkedPaymentId)
     {
+        if (_withId == _paymentId) {
+            revert PaymentErrors.SamePayment();
+        }
         Payment storage _payment = payments[_paymentId];
-        Payment memory _original = payments[_withId];
-        if (msg.sender != _original.beneficiary) {
+        Payment storage _with = payments[_withId];
+
+        if (msg.sender != _payment.debtor) {
+            revert PaymentErrors.NotYourDebt(msg.sender, _paymentId);
+        }
+        if (msg.sender != _with.beneficiary) {
             revert PaymentErrors.NotBeneficiary(msg.sender, _withId);
         }
-        if (_original.approved) {
-            _splitPayment(_withId, _payment.amount);
-            _payment.claimed = true;
-            if (slashed[msg.sender] > 0) {
-                slashed[msg.sender] -= 1;
-            }
-            return;
+        if (_payment.disputed) {
+            revert PaymentErrors.DisputedPayment(_paymentId);
         }
-        revert PaymentErrors.NotApproved(_paymentId);
+        if (_with.disputed) {
+            revert PaymentErrors.DisputedPayment(_withId);
+        }
+        if (_payment.paidWithPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
+        if (_with.paysPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_withId);
+        }
+
+        // UC6: receivable must be in time (dueTime <= target dueTime and not expired) OR already fully paid & unclaimed
+        bool inTime = _with.dueTime >= block.timestamp && _with.dueTime <= _payment.dueTime;
+        bool alreadyPaidUnclaimed = _with.payed >= _with.amount && !_with.claimed;
+        if (!inTime && !alreadyPaidUnclaimed) {
+            revert PaymentErrors.PaymentNotEligibleForCrossPay(_withId);
+        }
+
+        uint256 targetAmount = _payment.amount;
+        if (_with.amount < targetAmount) {
+            revert PaymentErrors.OverpaymentError(targetAmount, _with.amount);
+        }
+
+        address targetBeneficiary = _payment.beneficiary;
+        if (_with.amount > targetAmount) {
+            uint256 fundedPortion = _with.payed >= targetAmount ? targetAmount : _with.payed;
+            _with.payed -= fundedPortion;
+            linkedPaymentId = _splitPayment(_withId, targetAmount, targetBeneficiary);
+            Payment storage linked = payments[linkedPaymentId];
+            linked.payed = fundedPortion;
+            linked.approved = _with.approved;
+            linked.deliverableCID = _with.deliverableCID;
+        } else {
+            linkedPaymentId = _withId;
+            _with.beneficiary = targetBeneficiary;
+        }
+
+        // Link both payments and mark the settled debt as claimed
+        payments[linkedPaymentId].paysPaymentId = _paymentId;
+        _payment.paidWithPaymentId = linkedPaymentId;
+        _payment.claimed = true;
+
+        if (_payment.wasSlashed && slashed[msg.sender] > 0) {
+            slashed[msg.sender] -= 1;
+        }
+
+        uint256 refundAmount = _payment.payed;
+        if (refundAmount > 0) {
+            _payment.payed = 0;
+            (bool success, ) = msg.sender.call{value: refundAmount}("");
+            require(success);
+        }
+
+        emit CrossDebtSettled(_withId, _paymentId, linkedPaymentId, targetBeneficiary);
+        return linkedPaymentId;
     }
 
     /*
@@ -275,11 +335,15 @@ contract DelayPayment {
         if (payment.debtor != msg.sender) {
             revert PaymentErrors.NotYourDebt(msg.sender,_paymentId);
         }
+        if (msg.value == 0) {
+            revert PaymentErrors.InvalidAmount();
+        }
         if (msg.value > (payment.amount - payment.payed)) {
             revert PaymentErrors.OverpaymentError(msg.value, payment.amount - payment.payed);
         }
 
         payment.payed = payment.payed + msg.value;
+        emit PaymentFunded(_paymentId, msg.sender, msg.value, payment.payed);
     }
 
 
@@ -309,11 +373,12 @@ contract DelayPayment {
         bool delivered = bytes(payment.deliverableCID).length > 0;
         if (payment.approved || (payment.dueTime <= block.timestamp && delivered)) {
             payment.claimed = true;
-            (bool success, ) = msg.sender.call{value: payment.amount}("");
-            require(success);
-            if (slashed[_owner] > 0) {
+            if (payment.wasSlashed && slashed[_owner] > 0) {
                 slashed[_owner] -= 1;
             }
+            (bool success, ) = msg.sender.call{value: payment.amount}("");
+            require(success);
+            emit PaymentClaimed(_paymentId, msg.sender, payment.amount);
             return;
         }
         if (payment.dueTime > block.timestamp) {
@@ -326,11 +391,19 @@ contract DelayPayment {
         @dev slashes the owner of a payment that was due but remained unpaid
 
         - Requirements
-            - _paymentId must be past due and unpayed
+            - caller must be the beneficiary of _paymentId
+            - _paymentId must be past due, unpayed, delivered, undisputed, and not already slashed
     */
-    function slashPayer(uint256 _paymentId) public paymentExists(_paymentId) notClaimed(_paymentId) {
-        Payment memory _payment = payments[_paymentId];
-        address _owner = _payment.debtor;
+    function slashPayer(uint256 _paymentId)
+        public
+        paymentExists(_paymentId)
+        notClaimed(_paymentId)
+        isBeneficiary(msg.sender, _paymentId)
+    {
+        Payment storage _payment = payments[_paymentId];
+        if (_payment.wasSlashed) {
+            revert PaymentErrors.AlreadySlashed(_paymentId);
+        }
         if (_payment.payed == _payment.amount) {
             revert PaymentErrors.Payed(_paymentId);
         }
@@ -344,49 +417,141 @@ contract DelayPayment {
         if (undelivered) {
             revert PaymentErrors.DeliverableMissing(_paymentId);
         }
-        slashed[_owner] += 1;
-        emit SlashedPayer(_owner, _paymentId);
+        _payment.wasSlashed = true;
+        slashed[_payment.debtor] += 1;
+        emit SlashedPayer(_payment.debtor, _paymentId);
     }
 
     /*
         @dev submits a deliverable to a Payment, setting the corresponding Payment.deliverableCID field
     */
-    function submitDeliverable(uint256 _paymentId, string calldata _deliverableCID) external notClaimed(_paymentId) isBeneficiary(msg.sender, _paymentId) {
+    function submitDeliverable(uint256 _paymentId, string calldata _deliverableCID) external paymentExists(_paymentId) notClaimed(_paymentId) isBeneficiary(msg.sender, _paymentId) {
+        if (payments[_paymentId].approved) {
+            revert PaymentErrors.AlreadyApproved(_paymentId);
+        }
+        if (bytes(_deliverableCID).length == 0) {
+            revert PaymentErrors.InvalidCID();
+        }
         payments[_paymentId].deliverableCID = _deliverableCID;
         emit DeliverableSubmitted(_paymentId, _deliverableCID);
     }
 
     /*
-        @dev the debtor of a payment approves a deliverable and aplits the payment for the given amount in an approved
-        fashion. The amount is passed as the payment given by the debtor
+        @dev allows the debtor to explicitly approve a payment once a deliverable has been submitted,
+        enabling early claiming without splitting.
     */
-    function splitAndApproveMilestone(uint256 _paymentId) external payable paymentExists(_paymentId) notClaimed(_paymentId) {
+    function approvePayment(uint256 _paymentId) external paymentExists(_paymentId) notClaimed(_paymentId) {
         Payment storage payment = payments[_paymentId];
         if (msg.sender != payment.debtor) {
             revert PaymentErrors.NotYourDebt(msg.sender, _paymentId);
         }
-        uint256 newId = _splitPayment(_paymentId, msg.value);
-        pay(newId);
-        Payment storage newPayment = payments[newId];
-        newPayment.approved = true;
-        newPayment.deliverableCID = payment.deliverableCID;
-        payment.deliverableCID = "";
-        emit MilestoneApproved(_paymentId, newId, msg.value, newPayment.deliverableCID);
+        if (payment.disputed) {
+            revert PaymentErrors.DisputedPayment(_paymentId);
+        }
+        if (payment.approved) {
+            revert PaymentErrors.AlreadyApproved(_paymentId);
+        }
+        if (bytes(payment.deliverableCID).length == 0) {
+            revert PaymentErrors.DeliverableMissing(_paymentId);
+        }
+        payment.approved = true;
+        emit PaymentApproved(_paymentId, payment.debtor, payment.beneficiary);
     }
 
     /*
-        @dev the debtor can dispute a Payment that has a deliverable in order to stop the payment from happening
-        a payment may only be disputted if the debtor fully pays it before disputting it
+        @dev the debtor of a payment approves a deliverable and splits the payment for the given amount
+        in an approved fashion. Uses existing escrow balance (`payment.payed`) first and requires
+        `msg.value` only for any remaining shortfall.
     */
-    function disputePayment(uint256 _paymentId) external paymentExists(_paymentId) notClaimed(_paymentId) {
-        Payment memory payment = payments[_paymentId];
+    function splitAndApproveMilestone(uint256 _paymentId, uint256 _amount)
+        external
+        payable
+        paymentExists(_paymentId)
+        notClaimed(_paymentId)
+        returns (uint256 milestoneId)
+    {
+        Payment storage payment = payments[_paymentId];
+        if (msg.sender != payment.debtor) {
+            revert PaymentErrors.NotYourDebt(msg.sender, _paymentId);
+        }
+        if (payment.disputed) {
+            revert PaymentErrors.DisputedPayment(_paymentId);
+        }
+        if (payment.approved) {
+            revert PaymentErrors.AlreadyApproved(_paymentId);
+        }
+        if (bytes(payment.deliverableCID).length == 0) {
+            revert PaymentErrors.DeliverableMissing(_paymentId);
+        }
+        if (_amount == 0) {
+            revert PaymentErrors.InvalidAmount();
+        }
+        if (_amount > payment.amount) {
+            revert PaymentErrors.OverpaymentError(_amount, payment.amount);
+        }
+
+        if (msg.value > payment.amount - payment.payed) {
+            revert PaymentErrors.OverpaymentError(msg.value, payment.amount - payment.payed);
+        }
+        uint256 totalFunded = payment.payed + msg.value;
+        if (totalFunded < _amount) {
+            revert PaymentErrors.Unpayed(_paymentId);
+        }
+
+        // If approving 100% of the remaining amount, approve the existing payment in place
+        if (_amount == payment.amount) {
+            payment.payed = totalFunded;
+            if (msg.value > 0) {
+                emit PaymentFunded(_paymentId, msg.sender, msg.value, payment.payed);
+            }
+            payment.approved = true;
+            emit MilestoneApproved(_paymentId, _paymentId, _amount, payment.deliverableCID);
+            return _paymentId;
+        }
+
+        payment.payed = totalFunded - _amount;
+        uint256 newId = _splitPayment(_paymentId, _amount, payment.beneficiary);
+        Payment storage newPayment = payments[newId];
+        newPayment.payed = _amount;
+        newPayment.approved = true;
+        newPayment.deliverableCID = payment.deliverableCID;
+        payment.deliverableCID = "";
+        if (msg.value > 0) {
+            emit PaymentFunded(newId, msg.sender, msg.value, _amount);
+        }
+        emit MilestoneApproved(_paymentId, newId, _amount, newPayment.deliverableCID);
+        return newId;
+    }
+
+    /*
+        @dev the debtor can dispute a Payment that has a deliverable in order to stop the payment from happening.
+        A payment may only be disputed if the debtor fully pays it (either previously or via msg.value).
+    */
+    function disputePayment(uint256 _paymentId) external payable paymentExists(_paymentId) notClaimed(_paymentId) {
+        Payment storage payment = payments[_paymentId];
         if (payment.debtor != msg.sender) {
-            revert PaymentErrors.NotYourDebt(msg.sender,_paymentId);
+            revert PaymentErrors.NotYourDebt(msg.sender, _paymentId);
+        }
+        if (payment.disputed) {
+            revert PaymentErrors.DisputedPayment(_paymentId);
+        }
+        if (payment.approved) {
+            revert PaymentErrors.AlreadyApproved(_paymentId);
+        }
+        if (bytes(payment.deliverableCID).length == 0) {
+            revert PaymentErrors.DeliverableMissing(_paymentId);
+        }
+        if (msg.value > 0) {
+            if (msg.value > payment.amount - payment.payed) {
+                revert PaymentErrors.OverpaymentError(msg.value, payment.amount - payment.payed);
+            }
+            payment.payed += msg.value;
+            emit PaymentFunded(_paymentId, msg.sender, msg.value, payment.payed);
         }
         if (payment.payed < payment.amount) {
             revert PaymentErrors.Unpayed(_paymentId);
         }
-        payments[_paymentId].disputed = true;
+        payment.disputed = true;
         emit DisputedPayment(_paymentId, payment.beneficiary);
     }
 
@@ -394,9 +559,14 @@ contract DelayPayment {
         @dev reverts the payment dispute status to undisputed
     */
     function undisputePayment(uint256 _paymentId) external paymentExists(_paymentId) notClaimed(_paymentId) {
-        if (payments[_paymentId].debtor != msg.sender) {
-            revert PaymentErrors.NotYourDebt(msg.sender,_paymentId);
+        Payment storage payment = payments[_paymentId];
+        if (payment.debtor != msg.sender) {
+            revert PaymentErrors.NotYourDebt(msg.sender, _paymentId);
         }
-        payments[_paymentId].disputed = false;
+        if (!payment.disputed) {
+            revert PaymentErrors.NotDisputed(_paymentId);
+        }
+        payment.disputed = false;
+        emit UndisputedPayment(_paymentId, payment.beneficiary);
     }
 }

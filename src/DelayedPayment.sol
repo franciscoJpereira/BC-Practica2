@@ -41,7 +41,23 @@ interface PaymentErrors {
 
     error AlreadyClaimed(uint256 paymentId);
 
+    error InvalidAmount();
+
     error InvalidBeneficiary();
+
+    error InvalidCID();
+
+    error AlreadySlashed(uint256 paymentId);
+
+    error AlreadyApproved(uint256 paymentId);
+
+    error NotDisputed(uint256 paymentId);
+
+    error SamePayment();
+
+    error PaymentAlreadyLinked(uint256 paymentId);
+
+    error PaymentNotEligibleForCrossPay(uint256 paymentId);
 }
 
 contract DelayPayment {
@@ -67,13 +83,17 @@ contract DelayPayment {
         uint256 paysPaymentId;
     }
 
-    event NewPayment(address _beneficiary, address _debtor, uint256 indexed _id);
-    event SlashedPayer(address _payer, uint256 indexed _id);
-    event SplitPayment(uint256 indexed _paymentId, uint256 indexed _splittedId, address _debtor);
+    event NewPayment(address indexed _beneficiary, address indexed _debtor, uint256 indexed _id);
+    event PaymentFunded(uint256 indexed _paymentId, address indexed _debtor, uint256 _amountAdded, uint256 _totalPayed);
     event DeliverableSubmitted(uint256 indexed _paymentId, string deliverableCID);
+    event PaymentApproved(uint256 indexed _paymentId, address indexed _debtor, address indexed _beneficiary);
+    event SplitPayment(uint256 indexed _paymentId, uint256 indexed _splittedId, address indexed _debtor, uint256 _amount);
     event MilestoneApproved(uint256 indexed originalPaymentId, uint256 indexed milestonePaymentId, uint256 amount, string deliverableCID);
-    event DisputedPayment(uint256 indexed paymentId, address beneficiary);
-    event BeneficiaryTransferred(uint256 indexed _paymentId, address indexed _from, address indexed _to);
+    event PaymentClaimed(uint256 indexed _paymentId, address indexed _beneficiary, uint256 _amount);
+    event SlashedPayer(address indexed _payer, uint256 indexed _id);
+    event DisputedPayment(uint256 indexed paymentId, address indexed beneficiary);
+    event UndisputedPayment(uint256 indexed paymentId, address indexed beneficiary);
+    event CrossDebtSettled(uint256 indexed _withId, uint256 indexed _settledPaymentId, uint256 indexed _linkedPaymentId, address _newBeneficiary);
 
     mapping(uint256 => Payment) public payments;
     mapping(address => uint256 slashedPayments) public slashed;
@@ -130,36 +150,51 @@ contract DelayPayment {
 
     /*
         @dev creates a payment and emits a NewPayment event
-        The Payment is initialized without any CID for an agreement or a deliverable
-        and its approval is set to false
+        The Payment is initialized with the given agreementCID, no deliverableCID,
+        and approved/disputed/claimed/wasSlashed set to false.
     */
-    function _createPayment(address _debtor, uint256 _dueTime, uint256 _amount, address _beneficiary, string memory _agreementCID) private unslashed(_debtor) returns(uint256 id) {
-        if(block.timestamp>_dueTime){
-            revert PaymentErrors.NotInTime();
+    function _createPayment(address _debtor, uint256 _dueTime, uint256 _amount, address _beneficiary, string memory _agreementCID) private returns(uint256 id) {
+        if (_amount == 0) {
+            revert PaymentErrors.InvalidAmount();
         }
-        uint256 _id = uint256(keccak256(abi.encodePacked(msg.sender, counter)));
+        if (_beneficiary == address(0)) {
+            revert PaymentErrors.InvalidBeneficiary();
+        }
+        if (bytes(_agreementCID).length == 0) {
+            revert PaymentErrors.InvalidCID();
+        }
+        uint256 _id = uint256(keccak256(abi.encodePacked(_debtor, counter)));
+        counter += 1;
+        if (_id == 0) {
+            _id = uint256(keccak256(abi.encodePacked(_debtor, counter)));
+            counter += 1;
+        }
         Payment storage p = payments[_id];
         p.debtor = _debtor;
         p.beneficiary = _beneficiary;
         p.amount = _amount;
         p.dueTime = uint48(_dueTime);
         p.agreementCID = _agreementCID;
-        counter += 1;
         emit NewPayment(_beneficiary, _debtor, _id);
         return _id;
     }
 
     /*
-        @dev creates a new payment by minting a new ERC721 token
+        @dev creates a new payment commitment
 
         - Arguments:
             - _dueTime represents the timestamp after which the payment can be reclaimed
             - _amount represents the total Wei that should be payed by the creator of the payment
             - _beneficiary represents the address that will be able to reclaim the payment
+            - _agreementCID represents the IPFS CID of the service agreement
         - Requirements:
             - The address creating the payment must have no slashed payments
+            - _dueTime must be strictly in the future
     */
-    function createPayment(uint256 _dueTime, uint256 _amount, address _beneficiary, string calldata _agreementCID) public returns(uint256 id) {
+    function createPayment(uint256 _dueTime, uint256 _amount, address _beneficiary, string calldata _agreementCID) public unslashed(msg.sender) returns(uint256 id) {
+        if (_dueTime <= block.timestamp) {
+            revert PaymentErrors.NotInTime();
+        }
         return _createPayment(msg.sender, _dueTime, _amount, _beneficiary, _agreementCID);
     }
 
@@ -312,28 +347,6 @@ contract DelayPayment {
         slashed[_owner] += 1;
         emit SlashedPayer(_owner, _paymentId);
     }
-
-    /*
-        @dev allows the current beneficiary to transfer their rights to claim a payment
-        to a new beneficiary while keeping the debtor unchanged.
-    */
-    function transferBeneficiary(uint256 _paymentId, address _newBeneficiary)
-        external
-        paymentExists(_paymentId)
-        notClaimed(_paymentId)
-        isBeneficiary(msg.sender, _paymentId)
-    {
-        if (_newBeneficiary == address(0)) {
-            revert PaymentErrors.InvalidBeneficiary();
-        }
-        if (payments[_paymentId].disputed) {
-            revert PaymentErrors.DisputedPayment(_paymentId);
-        }
-        address previousBeneficiary = payments[_paymentId].beneficiary;
-        payments[_paymentId].beneficiary = _newBeneficiary;
-        emit BeneficiaryTransferred(_paymentId, previousBeneficiary, _newBeneficiary);
-    }
-
 
     /*
         @dev submits a deliverable to a Payment, setting the corresponding Payment.deliverableCID field

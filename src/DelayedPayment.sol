@@ -30,10 +30,6 @@ interface PaymentErrors {
 
     error DeliverableMissing(uint256 paymentId);
 
-    error NotApproved(uint256 paymentId);
-
-    error DeliverableFound(uint256 paymentId, string deliverableCID);
-
     error DisputedPayment(uint256 paymentId);
 
     error NotInTime();
@@ -70,6 +66,10 @@ interface PaymentErrors {
     error PaymentAlreadySettled();
 
     error ZeroGuaranteeAmount();
+
+    error NotGuarantor(address caller, uint256 paymentId);
+
+    error GuaranteeNotRefundable(uint256 paymentId);
 }
 
 contract DelayPayment {
@@ -101,7 +101,7 @@ contract DelayPayment {
 
     event NewPayment(address indexed _beneficiary, address indexed _debtor, uint256 indexed _id);
     event PaymentFunded(uint256 indexed _paymentId, address indexed _debtor, uint256 _amountAdded, uint256 _totalPayed);
-    event DeliverableSubmitted(uint256 indexed _paymentId, string deliverableCID);
+    event DeliverableSubmitted(uint256 indexed _paymentId, address indexed _debtor, string deliverableCID);
     event PaymentApproved(uint256 indexed _paymentId, address indexed _debtor, address indexed _beneficiary);
     event SplitPayment(uint256 indexed _paymentId, uint256 indexed _splittedId, address indexed _debtor, uint256 _amount);
     event MilestoneApproved(uint256 indexed originalPaymentId, uint256 indexed milestonePaymentId, uint256 amount, string deliverableCID);
@@ -123,8 +123,21 @@ contract DelayPayment {
     //Used to generate unique IDs for the different payments
     uint256 private counter;
 
-    constructor() payable {
+    constructor() {
         counter = 0;
+    }
+
+    /*
+        @dev clears a payment's slashed flag and decrements the debtor's slashed counter
+        if and only if this specific payment was previously slashed.
+    */
+    function _clearSlashIfNeeded(Payment storage _payment) private {
+        if (_payment.wasSlashed) {
+            _payment.wasSlashed = false;
+            if (slashed[_payment.debtor] > 0) {
+                slashed[_payment.debtor] -= 1;
+            }
+        }
     }
 
     /*
@@ -179,7 +192,7 @@ contract DelayPayment {
         if (_amount == 0) {
             revert PaymentErrors.InvalidAmount();
         }
-        if (_beneficiary == address(0)) {
+        if (_beneficiary == address(0) || _beneficiary == _debtor) {
             revert PaymentErrors.InvalidBeneficiary();
         }
         if (bytes(_agreementCID).length == 0) {
@@ -293,54 +306,42 @@ contract DelayPayment {
         if (_with.paysPaymentId != 0) {
             revert PaymentErrors.PaymentAlreadyLinked(_withId);
         }
+        if (_payment.payed >= _payment.amount) {
+            revert PaymentErrors.Payed(_paymentId);
+        }
 
         // UC6: receivable must be in time (dueTime <= target dueTime and not expired) OR already fully paid & unclaimed
         bool inTime = _with.dueTime >= block.timestamp && _with.dueTime <= _payment.dueTime;
-        bool alreadyPaidUnclaimed = _with.payed >= _with.amount && !_with.claimed;
+        bool alreadyPaidUnclaimed = _with.payed >= _with.amount;
         if (!inTime && !alreadyPaidUnclaimed) {
             revert PaymentErrors.PaymentNotEligibleForCrossPay(_withId);
         }
 
-        uint256 targetAmount = _payment.amount;
-        if (_with.amount < targetAmount) {
-            revert PaymentErrors.UnderpaymentError(targetAmount, _with.amount);
+        uint256 owed = _payment.amount - _payment.payed;
+        if (_with.amount < owed) {
+            revert PaymentErrors.UnderpaymentError(owed, _with.amount);
         }
 
-        address targetBeneficiary = _payment.beneficiary;
-        if (_with.amount > targetAmount) {
-            uint256 fundedPortion = _with.payed >= targetAmount ? targetAmount : _with.payed;
+        if (_with.amount > owed) {
+            uint256 fundedPortion = _with.payed >= owed ? owed : _with.payed;
             _with.payed -= fundedPortion;
-            linkedPaymentId = _splitPayment(_withId, targetAmount, targetBeneficiary);
-            Payment memory linked = payments[linkedPaymentId];
+            // Preserve _with.beneficiary so the original service provider can still submit deliverables to _with.debtor
+            linkedPaymentId = _splitPayment(_withId, owed, _with.beneficiary);
+            Payment storage linked = payments[linkedPaymentId];
             linked.payed = fundedPortion;
             linked.approved = _with.approved;
             linked.deliverableCID = _with.deliverableCID;
-            payments[linkedPaymentId] = linked;
         } else {
             linkedPaymentId = _withId;
-            _with.beneficiary = targetBeneficiary;
         }
 
-        // Link both payments and mark the settled debt as claimed
+        // Link both payments without claiming _payment or altering _payment.payed
         payments[linkedPaymentId].paysPaymentId = _paymentId;
         _payment.paidWithPaymentId = linkedPaymentId;
-        _payment.claimed = true;
 
-        if (_payment.wasSlashed && slashed[msg.sender] > 0) {
-            slashed[msg.sender] -= 1;
-        }
+        _clearSlashIfNeeded(_payment);
 
-        uint256 refundAmount = _payment.payed;
-        if (refundAmount > 0) {
-            _payment.payed = 0;
-            (bool success, ) = msg.sender.call{value: refundAmount}("");
-            require(success);
-        }
-
-        // The settled debt no longer needs backing: return the guarantee (if any)
-        _refundGuarantee(_paymentId);
-
-        emit CrossDebtSettled(_withId, _paymentId, linkedPaymentId, targetBeneficiary);
+        emit CrossDebtSettled(_withId, _paymentId, linkedPaymentId, _payment.beneficiary);
         return linkedPaymentId;
     }
 
@@ -353,13 +354,19 @@ contract DelayPayment {
 
         - Requirements
             - amount payed must be <= than Payment.amount-Payment.payed
-            - _paymentId must exist
+            - _paymentId must exist and not be already linked to a cross-debt payment
 
     */
     function pay(uint256 _paymentId) public payable paymentExists(_paymentId) notClaimed(_paymentId) {
         Payment storage payment = payments[_paymentId];
         if (payment.debtor != msg.sender) {
             revert PaymentErrors.NotYourDebt(msg.sender,_paymentId);
+        }
+        if (payment.paidWithPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
+        if (payment.payed >= payment.amount) {
+            revert PaymentErrors.Payed(_paymentId);
         }
         if (msg.value == 0) {
             revert PaymentErrors.InvalidAmount();
@@ -369,67 +376,114 @@ contract DelayPayment {
         }
 
         payment.payed = payment.payed + msg.value;
+        if (payment.payed == payment.amount) {
+            _clearSlashIfNeeded(payment);
+        }
         emit PaymentFunded(_paymentId, msg.sender, msg.value, payment.payed);
     }
 
 
     /*
-        @dev reclaims a payment in full
+        @dev reclaims a payment in full, resolving any linked cross-debt payment (`paidWithPaymentId`).
 
         - Arguments
             - _paymentId is the payment to be reclaimed
 
         - Requirements
-            - Payments[_paymentId] should have been payed
-            - Payment.beneficiary must be equal msg.sender
-            - _amount must be <= to Payment.payed
+            - Payment must not be pledged to pay another debt (`paysPaymentId == 0`)
+            - Payment.beneficiary must equal msg.sender
+            - Payment (and its linked payment, if any) must be funded, undisputed, and approved or matured+delivered
     */
     function claim(uint256 _paymentId) public paymentExists(_paymentId) notClaimed(_paymentId) {
         Payment storage payment = payments[_paymentId];
-        address _owner = payment.debtor;
+        if (payment.paysPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
         if (payment.beneficiary != msg.sender) {
             revert PaymentErrors.NotBeneficiary(msg.sender, _paymentId);
-        }
-        if (payment.payed < payment.amount) {
-            revert PaymentErrors.Unpayed(_paymentId);
         }
         if (payment.disputed) {
             revert PaymentErrors.DisputedPayment(_paymentId);
         }
+
         bool delivered = bytes(payment.deliverableCID).length > 0;
-        if (payment.approved || (payment.dueTime <= block.timestamp && delivered)) {
-            payment.claimed = true;
-            if (payment.wasSlashed && slashed[_owner] > 0) {
-                slashed[_owner] -= 1;
+        if (!(payment.approved || (payment.dueTime <= block.timestamp && delivered))) {
+            if (payment.dueTime > block.timestamp) {
+                revert PaymentErrors.UnmaturedPayment(payment.dueTime);
             }
+            revert PaymentErrors.DeliverableMissing(_paymentId);
+        }
+
+        uint256 linkedId = payment.paidWithPaymentId;
+        if (linkedId == 0) {
+            if (payment.payed < payment.amount) {
+                revert PaymentErrors.Unpayed(_paymentId);
+            }
+            payment.claimed = true;
+            _clearSlashIfNeeded(payment);
             (bool success, ) = msg.sender.call{value: payment.amount}("");
             require(success);
             emit PaymentClaimed(_paymentId, msg.sender, payment.amount);
-
-            // Return the guarantee to the guarantor (if any)
-            _refundGuarantee(_paymentId);
             return;
         }
-        if (payment.dueTime > block.timestamp) {
-            revert PaymentErrors.UnmaturedPayment(payment.dueTime);
+
+        // Cross-debt resolution: verify and settle the linked receivable together with _paymentId
+        Payment storage linked = payments[linkedId];
+        if (linked.claimed) {
+            revert PaymentErrors.AlreadyClaimed(linkedId);
         }
-        revert PaymentErrors.DeliverableMissing(_paymentId);
+        if (linked.disputed) {
+            revert PaymentErrors.DisputedPayment(linkedId);
+        }
+        if (linked.payed < linked.amount) {
+            revert PaymentErrors.Unpayed(linkedId);
+        }
+        bool linkedDelivered = bytes(linked.deliverableCID).length > 0;
+        if (!(linked.approved || (linked.dueTime <= block.timestamp && linkedDelivered))) {
+            if (linked.dueTime > block.timestamp) {
+                revert PaymentErrors.UnmaturedPayment(linked.dueTime);
+            }
+            revert PaymentErrors.DeliverableMissing(linkedId);
+        }
+        if (payment.payed + linked.payed < payment.amount) {
+            revert PaymentErrors.Unpayed(_paymentId);
+        }
+
+        payment.claimed = true;
+        linked.claimed = true;
+        _clearSlashIfNeeded(payment);
+        _clearSlashIfNeeded(linked);
+
+        (bool crossSuccess, ) = msg.sender.call{value: payment.amount}("");
+        require(crossSuccess);
+        emit PaymentClaimed(_paymentId, msg.sender, payment.amount);
+        emit PaymentClaimed(linkedId, msg.sender, linked.amount);
     }
 
     /*
-        @dev slashes the owner of a payment that was due but remained unpaid
+        @dev slashes the debtor of a payment that was due but remained unpaid.
+        If the payment has guarantor collateral, the whole guarantor_amount is immediately paid
+        to the beneficiary while the payment remains open until the debtor covers the debt.
 
         - Requirements
-            - caller must be the beneficiary of _paymentId
+            - caller must be the beneficiary of _paymentId (or the beneficiary of the debt it pays)
+            - _paymentId must not be covered by a cross-debt payment
             - _paymentId must be past due, unpayed, delivered, undisputed, and not already slashed
     */
     function slashPayer(uint256 _paymentId)
         public
         paymentExists(_paymentId)
         notClaimed(_paymentId)
-        isBeneficiary(msg.sender, _paymentId)
     {
         Payment storage _payment = payments[_paymentId];
+        bool isAllowedCaller = msg.sender == _payment.beneficiary ||
+            (_payment.paysPaymentId != 0 && msg.sender == payments[_payment.paysPaymentId].beneficiary);
+        if (!isAllowedCaller) {
+            revert PaymentErrors.NotBeneficiary(msg.sender, _paymentId);
+        }
+        if (_payment.paidWithPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
         if (_payment.wasSlashed) {
             revert PaymentErrors.AlreadySlashed(_paymentId);
         }
@@ -446,9 +500,23 @@ contract DelayPayment {
         if (undelivered) {
             revert PaymentErrors.DeliverableMissing(_paymentId);
         }
+
         _payment.wasSlashed = true;
         slashed[_payment.debtor] += 1;
+
+        uint256 guarantee = _payment.guarantor_amount;
+        address guarantorAddr = _payment.guarantor;
+        if (guarantorAddr != address(0) && guarantee > 0) {
+            _payment.guarantor_amount = 0;
+        }
+
         emit SlashedPayer(_payment.debtor, _paymentId);
+
+        if (guarantorAddr != address(0) && guarantee > 0) {
+            (bool executed, ) = msg.sender.call{value: guarantee}("");
+            require(executed, "Guarantee execution failed");
+            emit GuaranteeExecuted(_paymentId, guarantorAddr, msg.sender, guarantee);
+        }
     }
 
     /*
@@ -462,7 +530,7 @@ contract DelayPayment {
             revert PaymentErrors.InvalidCID();
         }
         payments[_paymentId].deliverableCID = _deliverableCID;
-        emit DeliverableSubmitted(_paymentId, _deliverableCID);
+        emit DeliverableSubmitted(_paymentId, payments[_paymentId].debtor, _deliverableCID);
     }
 
     /*
@@ -509,6 +577,9 @@ contract DelayPayment {
         if (payment.approved) {
             revert PaymentErrors.AlreadyApproved(_paymentId);
         }
+        if (payment.paidWithPaymentId != 0 || payment.paysPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
         if (bytes(payment.deliverableCID).length == 0) {
             revert PaymentErrors.DeliverableMissing(_paymentId);
         }
@@ -517,6 +588,9 @@ contract DelayPayment {
         }
         if (_amount > payment.amount) {
             revert PaymentErrors.OverpaymentError(_amount, payment.amount);
+        }
+        if (payment.wasSlashed && _amount < payment.amount) {
+            revert PaymentErrors.AlreadySlashed(_paymentId);
         }
 
         if (msg.value > payment.amount - payment.payed) {
@@ -527,12 +601,14 @@ contract DelayPayment {
             revert PaymentErrors.Unpayed(_paymentId);
         }
 
+        if (msg.value > 0) {
+            emit PaymentFunded(_paymentId, msg.sender, msg.value, totalFunded);
+        }
+
         // If approving 100% of the remaining amount, approve the existing payment in place
         if (_amount == payment.amount) {
             payment.payed = totalFunded;
-            if (msg.value > 0) {
-                emit PaymentFunded(_paymentId, msg.sender, msg.value, payment.payed);
-            }
+            _clearSlashIfNeeded(payment);
             payment.approved = true;
             emit MilestoneApproved(_paymentId, _paymentId, _amount, payment.deliverableCID);
             return _paymentId;
@@ -545,16 +621,13 @@ contract DelayPayment {
         newPayment.approved = true;
         newPayment.deliverableCID = payment.deliverableCID;
         payment.deliverableCID = "";
-        if (msg.value > 0) {
-            emit PaymentFunded(newId, msg.sender, msg.value, _amount);
-        }
         emit MilestoneApproved(_paymentId, newId, _amount, newPayment.deliverableCID);
         return newId;
     }
 
     /*
         @dev the debtor can dispute a Payment that has a deliverable in order to stop the payment from happening.
-        A payment may only be disputed if the debtor fully pays it (either previously or via msg.value).
+        A payment may only be disputed if the debtor fully pays it (either previously, via msg.value, or via a funded linked payment).
     */
     function disputePayment(uint256 _paymentId) external payable paymentExists(_paymentId) notClaimed(_paymentId) {
         Payment storage payment = payments[_paymentId];
@@ -571,14 +644,24 @@ contract DelayPayment {
             revert PaymentErrors.DeliverableMissing(_paymentId);
         }
         if (msg.value > 0) {
+            if (payment.paidWithPaymentId != 0) {
+                revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+            }
             if (msg.value > payment.amount - payment.payed) {
                 revert PaymentErrors.OverpaymentError(msg.value, payment.amount - payment.payed);
             }
             payment.payed += msg.value;
             emit PaymentFunded(_paymentId, msg.sender, msg.value, payment.payed);
         }
-        if (payment.payed < payment.amount) {
+        uint256 effectivePayed = payment.payed;
+        if (payment.paidWithPaymentId != 0) {
+            effectivePayed += payments[payment.paidWithPaymentId].payed;
+        }
+        if (effectivePayed < payment.amount) {
             revert PaymentErrors.Unpayed(_paymentId);
+        }
+        if (payment.payed == payment.amount) {
+            _clearSlashIfNeeded(payment);
         }
         payment.disputed = true;
         emit DisputedPayment(_paymentId, payment.beneficiary);
@@ -600,24 +683,34 @@ contract DelayPayment {
     }
 
     /*
-        @dev assigns a single guarantor to a payment, locking msg.value as the guarantee.
+        @dev assigns a single guarantor to a payment, locking msg.value as collateral.
 
         - Requirements
-            - the payment must exist, not be claimed, not be disputed and not be fully paid
+            - the payment must exist, not be claimed, not be disputed, not be approved, not be linked, and not be fully paid
+            - the payment must still be before its dueTime
             - the payment must not already have a guarantor
-            - the guarantor can be neither the debtor nor the beneficiary
+            - the guarantor cannot be the beneficiary
             - msg.value must be greater than 0
     */
     function addGuarantor(uint256 _paymentId) external payable paymentExists(_paymentId) notClaimed(_paymentId) {
         Payment storage p = payments[_paymentId];
 
-        if (p.disputed || p.payed == p.amount) {
+        if (p.disputed || p.payed >= p.amount) {
             revert PaymentErrors.PaymentAlreadySettled();
+        }
+        if (p.approved) {
+            revert PaymentErrors.AlreadyApproved(_paymentId);
+        }
+        if (p.paidWithPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
+        if (block.timestamp >= p.dueTime) {
+            revert PaymentErrors.NotInTime();
         }
         if (p.guarantor != address(0)) {
             revert PaymentErrors.GuarantorAlreadyAssigned(_paymentId);
         }
-        if (msg.sender == p.debtor || msg.sender == p.beneficiary) {
+        if (msg.sender == p.beneficiary) {
             revert PaymentErrors.InvalidGuarantor();
         }
         if (msg.value == 0) {
@@ -631,51 +724,71 @@ contract DelayPayment {
     }
 
     /*
-        @dev the beneficiary of a disputed payment executes the guarantee: receives the escrowed
-        funds of the payment plus the guarantor's deposit, and the payment is closed.
+        @dev the beneficiary of an overdue, unpaid payment executes the guarantee and closes
+        the payment, receiving `payed + guarantor_amount`.
 
         - Requirements
             - caller must be the beneficiary of _paymentId
-            - the payment must be disputed and have a guarantor
+            - the payment must be past due, unpaid, undisputed, delivered, and have guarantor_amount > 0
     */
     function executeGuarantee(uint256 _paymentId) external paymentExists(_paymentId) notClaimed(_paymentId) isBeneficiary(msg.sender, _paymentId) {
         Payment storage payment = payments[_paymentId];
-        if (!payment.disputed) {
-            revert PaymentErrors.NotDisputed(_paymentId);
+        if (payment.paidWithPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
+        if (payment.payed >= payment.amount) {
+            revert PaymentErrors.Payed(_paymentId);
+        }
+        if (payment.dueTime >= block.timestamp) {
+            revert PaymentErrors.UnmaturedPayment(payment.dueTime);
+        }
+        if (payment.disputed) {
+            revert PaymentErrors.DisputedPayment(_paymentId);
+        }
+        if (bytes(payment.deliverableCID).length == 0) {
+            revert PaymentErrors.DeliverableMissing(_paymentId);
         }
         if (payment.guarantor == address(0)) {
             revert PaymentErrors.NoGuarantor(_paymentId);
         }
+        if (payment.guarantor_amount == 0) {
+            revert PaymentErrors.ZeroGuaranteeAmount();
+        }
 
         // Effects before interactions
-        payment.claimed = true;
-        uint256 escrowed = payment.payed;
         uint256 guarantee = payment.guarantor_amount;
+        address guarantorAddr = payment.guarantor;
         payment.guarantor_amount = 0;
 
-        if (escrowed > 0) {
-            (bool success, ) = msg.sender.call{value: escrowed}("");
-            require(success);
-        }
-        if (guarantee > 0) {
-            (bool executed, ) = msg.sender.call{value: guarantee}("");
-            require(executed, "Guarantee execution failed");
-            emit GuaranteeExecuted(_paymentId, payment.guarantor, msg.sender, guarantee);
-        }
-        emit DisputeSettled(_paymentId, msg.sender, escrowed + guarantee);
+        (bool success, ) = msg.sender.call{value: guarantee}("");
+        require(success, "Guarantee execution failed");
+
+        emit GuaranteeExecuted(_paymentId, guarantorAddr, msg.sender, guarantee);
     }
 
     /*
-        @dev returns the deposit to the guarantor of _paymentId, if it has one
+        @dev pull-based refund allowing the guarantor to withdraw their collateral once the
+        payment has been fully funded, cross-debt covered, or claimed.
     */
-    function _refundGuarantee(uint256 _paymentId) internal {
+    function withdrawGuarantee(uint256 _paymentId) external paymentExists(_paymentId) {
         Payment storage payment = payments[_paymentId];
-        uint256 guarantee = payment.guarantor_amount;
-        if (payment.guarantor != address(0) && guarantee > 0) {
-            payment.guarantor_amount = 0;
-            (bool refunded, ) = payment.guarantor.call{value: guarantee}("");
-            require(refunded, "Guarantor refund failed");
-            emit GuaranteeRefunded(_paymentId, payment.guarantor, guarantee);
+        if (payment.guarantor == address(0)) {
+            revert PaymentErrors.NoGuarantor(_paymentId);
         }
+        if (msg.sender != payment.guarantor) {
+            revert PaymentErrors.NotGuarantor(msg.sender, _paymentId);
+        }
+        uint256 guarantee = payment.guarantor_amount;
+        if (guarantee == 0) {
+            revert PaymentErrors.ZeroGuaranteeAmount();
+        }
+        if (!payment.wasSlashed && payment.payed < payment.amount && payment.paidWithPaymentId == 0) {
+            revert PaymentErrors.GuaranteeNotRefundable(_paymentId);
+        }
+
+        payment.guarantor_amount = 0;
+        (bool refunded, ) = msg.sender.call{value: guarantee}("");
+        require(refunded, "Guarantor refund failed");
+        emit GuaranteeRefunded(_paymentId, msg.sender, guarantee);
     }
 }

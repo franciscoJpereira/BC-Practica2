@@ -23,6 +23,7 @@ interface RawIpfsLogPayload {
   message: string;
   cidAttachment?: string;
   txHash?: string;
+  designatedGuarantor?: string;
   prevCid?: string;
   timestamp: number;
 }
@@ -280,6 +281,7 @@ class IpfsActivityLogService {
     message: string;
     cidAttachment?: string;
     txHash?: string;
+    designatedGuarantor?: string;
   }): Promise<IpfsLogEntry> {
     const run = async (): Promise<IpfsLogEntry> => {
       const timestamp = Date.now();
@@ -292,6 +294,7 @@ class IpfsActivityLogService {
         message: params.message,
         cidAttachment: params.cidAttachment?.trim() || undefined,
         txHash: params.txHash?.trim() || undefined,
+        designatedGuarantor: params.designatedGuarantor?.trim() || undefined,
         prevCid,
         timestamp,
       };
@@ -325,6 +328,7 @@ class IpfsActivityLogService {
         message: payload.message,
         cidAttachment: payload.cidAttachment,
         txHash: payload.txHash,
+        designatedGuarantor: payload.designatedGuarantor,
         timestamp,
         persistedOnIpfs,
       };
@@ -407,11 +411,16 @@ class IpfsActivityLogService {
           paymentId: String(currentDoc?.paymentId ?? ''),
           type: currentDoc?.type,
           author: String(currentDoc?.author ?? ''),
-          role: currentDoc?.role === 'client' ? 'client' : 'provider',
+          role:
+            currentDoc?.role === 'client' || currentDoc?.role === 'guarantor'
+              ? currentDoc.role
+              : 'provider',
           message: String(currentDoc?.message ?? ''),
           cidAttachment:
             typeof currentDoc?.cidAttachment === 'string' ? currentDoc.cidAttachment : undefined,
           txHash: typeof currentDoc?.txHash === 'string' ? currentDoc.txHash : undefined,
+          designatedGuarantor:
+            typeof currentDoc?.designatedGuarantor === 'string' ? currentDoc.designatedGuarantor : undefined,
           timestamp: Number(currentDoc?.timestamp ?? Date.now()),
           persistedOnIpfs: true,
         };

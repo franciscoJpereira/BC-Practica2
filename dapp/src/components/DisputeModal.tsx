@@ -4,6 +4,7 @@ import { ethers } from 'ethers';
 import { PaymentRecord } from '../types/payment';
 import { PaymentIndex, disputeBlockedByLink, disputeValueNeeded } from '../utils/paymentRules';
 import { ModalShell, ModalActions } from './ModalShell';
+import headerImg from '../assets/img/contrato.webp';
 
 interface DisputeModalProps {
   payment: PaymentRecord;
@@ -38,33 +39,35 @@ export const DisputeModal: React.FC<DisputeModalProps> = ({ payment, index, onCl
 
   return (
     <ModalShell
-      title="Disputar entregable (disputePayment)"
-      subtitle={`Pago ${payment.shortId} · ${payment.amountEth} ETH`}
+      title="Abrir una disputa"
+      subtitle={`Pago ${payment.shortId} de ${payment.amountEth} ETH`}
       icon={<Gavel className="h-4 w-4" />}
       onClose={onClose}
+      image={headerImg}
+      tone="coral"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-5 text-sm">
         <p className="text-slate-700">
           Mientras dure la disputa, el proveedor no puede cobrar ni penalizarte. Solo tú puedes retirarla.
-          El contrato exige que el pago esté fondeado por completo.
+          Para abrirla, el importe completo tiene que estar depositado.
         </p>
 
         {blocked ? (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-800">
+          <div className="rounded-2xl bg-mango-100 px-4 py-3 text-mango-900">
             Esta deuda está cubierta por un cruce y el cobro vinculado todavía no tiene fondos suficientes.
             Con un cruce no se puede enviar ETH adicional, así que aún no se puede disputar.
           </div>
         ) : (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">
-            ETH a enviar ahora (msg.value):{' '}
+          <div className="rounded-2xl bg-slate-100 px-3 py-2 text-slate-700">
+            Envías ahora:{' '}
             <span className="font-mono font-bold text-slate-900">{ethers.utils.formatEther(value)} ETH</span>
-            {value.isZero() && <span className="text-slate-500"> — ya está fondeado por completo</span>}
+            {value.isZero() && <span className="text-slate-600"> (ya está todo depositado)</span>}
           </div>
         )}
 
         <div>
-          <label htmlFor="dispute-reason" className="block font-semibold uppercase tracking-wider text-slate-700">
-            Motivo (se publica en el log de actividad IPFS)
+          <label htmlFor="dispute-reason" className="field-label">
+            Motivo (se publica en la actividad)
           </label>
           <textarea
             id="dispute-reason"
@@ -72,7 +75,7 @@ export const DisputeModal: React.FC<DisputeModalProps> = ({ payment, index, onCl
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Ej.: el entregable no cumple los requisitos 2 y 4 del acuerdo"
-            className="mt-1.5 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-rose-500 focus:outline-none"
+            className="field"
           />
         </div>
 

@@ -4,6 +4,7 @@ import { ethers } from 'ethers';
 import { PaymentRecord } from '../types/payment';
 import { designationPending, remainingWei, shortAddress } from '../utils/paymentRules';
 import { ModalShell, ModalActions } from './ModalShell';
+import headerImg from '../assets/img/monedas.webp';
 
 interface FundPaymentModalProps {
   payment: PaymentRecord;
@@ -42,34 +43,36 @@ export const FundPaymentModal: React.FC<FundPaymentModalProps> = ({ payment, onC
 
   return (
     <ModalShell
-      title="Fondear pago (pay)"
-      subtitle={`Pago ${payment.shortId} · Pendiente: ${remainingEth} ETH`}
+      title="Depositar fondos"
+      subtitle={`Pago ${payment.shortId} con ${remainingEth} ETH pendientes`}
       icon={<Coins className="h-4 w-4" />}
       onClose={onClose}
+      image={headerImg}
+      tone="indigo"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+        <div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-100 p-3 text-xs">
           <div>
-            <span className="text-slate-500">Compromiso total</span>
-            <div className="font-mono text-sm font-bold text-slate-900">{payment.amountEth} ETH</div>
+            <span className="text-slate-600">Total acordado</span>
+            <div className="font-display text-xl font-extrabold text-slate-900">{payment.amountEth} ETH</div>
           </div>
           <div>
-            <span className="text-slate-500">Ya depositado</span>
-            <div className="font-mono text-sm font-bold text-emerald-600">{payment.payedEth} ETH</div>
+            <span className="text-slate-600">Ya depositado</span>
+            <div className="font-display text-xl font-extrabold text-emerald-700">{payment.payedEth} ETH</div>
           </div>
         </div>
 
         <div>
           <div className="flex items-center justify-between">
-            <label htmlFor="fund-amount" className="text-xs font-semibold uppercase tracking-wider text-slate-700">
-              Importe a depositar (ETH)
+            <label htmlFor="fund-amount" className="text-sm font-bold">
+              Importe en ETH
             </label>
             <button
               type="button"
               onClick={() => setFundEth(remainingEth)}
-              className="rounded border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-emerald-700 hover:border-indigo-500/50"
+              className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-200"
             >
-              Máx. ({remainingEth} ETH)
+              Todo lo pendiente
             </button>
           </div>
           <input
@@ -80,15 +83,15 @@ export const FundPaymentModal: React.FC<FundPaymentModalProps> = ({ payment, onC
             required
             value={fundEth}
             onChange={(e) => setFundEth(e.target.value)}
-            className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            className="field mt-2 !text-xl font-bold"
           />
           {!valid && fundEth && (
-            <p className="mt-1.5 text-[11px] text-rose-700">
+            <p className="mt-1.5 text-sm text-coral-600">
               El importe debe ser mayor que 0 y no superar {remainingEth} ETH.
             </p>
           )}
           {valid && fundWei.eq(remaining) && designationPending(payment) && (
-            <p className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+            <p className="mt-1.5 rounded-xl bg-mango-100 px-3 py-2 text-sm text-mango-900">
               Con este depósito el pago queda completo y el garante designado (
               {shortAddress(payment.designatedGuarantor!)}) ya no podrá depositar su garantía: el contrato solo acepta
               garantías en pagos sin saldar.

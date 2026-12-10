@@ -5,6 +5,7 @@ import { PaymentRecord } from '../types/payment';
 import { getIpfsGatewayUrl } from '../services/ipfsService';
 import { splitValueNeeded } from '../utils/paymentRules';
 import { ModalShell, ModalActions } from './ModalShell';
+import headerImg from '../assets/img/entrega.webp';
 
 interface SplitApproveModalProps {
   payment: PaymentRecord;
@@ -61,26 +62,28 @@ export const SplitApproveModal: React.FC<SplitApproveModalProps> = ({
 
   return (
     <ModalShell
-      title="Aprobar hito (splitAndApproveMilestone)"
-      subtitle={`Pago ${payment.shortId} · ${payment.payedEth} / ${payment.amountEth} ETH fondeados`}
+      title="Aprobar la entrega"
+      subtitle={`Pago ${payment.shortId} con ${payment.payedEth} de ${payment.amountEth} ETH depositados`}
       icon={<Scissors className="h-4 w-4" />}
       onClose={onClose}
+      image={headerImg}
+      tone="emerald"
       width="lg"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+        <div className="rounded-2xl bg-slate-100 p-3.5">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-              <FileCode2 className="h-3.5 w-3.5 text-sky-600" />
-              Entregable a aprobar
+              <FileCode2 className="h-3.5 w-3.5 text-emerald-700" />
+              Entrega del proveedor
             </span>
             <a
               href={getIpfsGatewayUrl(payment.deliverableCID)}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 hover:underline"
             >
-              <span>Revisar en el gateway</span>
+              <span>Revisar</span>
               <ExternalLink className="h-3 w-3" />
             </a>
           </div>
@@ -89,8 +92,8 @@ export const SplitApproveModal: React.FC<SplitApproveModalProps> = ({
 
         <div>
           <div className="flex items-center justify-between">
-            <label htmlFor="split-amount" className="text-xs font-semibold uppercase tracking-wider text-slate-700">
-              Monto a aprobar (ETH)
+            <label htmlFor="split-amount" className="text-sm font-bold">
+              Importe que apruebas, en ETH
             </label>
             {!payment.wasSlashed && (
               <div className="flex items-center gap-1">
@@ -99,7 +102,7 @@ export const SplitApproveModal: React.FC<SplitApproveModalProps> = ({
                     key={r}
                     type="button"
                     onClick={() => applyPreset(r)}
-                    className="rounded border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-indigo-500/50 hover:text-emerald-700"
+                    className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-200"
                   >
                     {r * 100}%
                   </button>
@@ -116,40 +119,48 @@ export const SplitApproveModal: React.FC<SplitApproveModalProps> = ({
             readOnly={payment.wasSlashed}
             value={amountEth}
             onChange={(e) => setAmountEth(e.target.value)}
-            className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            className="field mt-2 !text-xl font-bold"
           />
           {payment.wasSlashed && (
-            <p className="mt-1.5 text-[11px] text-amber-700">
+            <p className="mt-1.5 text-sm text-mango-800">
               Este pago fue penalizado: el contrato solo permite aprobar el 100%.
             </p>
           )}
           {!valid && amountEth && !payment.wasSlashed && (
-            <p className="mt-1.5 text-[11px] text-rose-700">
+            <p className="mt-1.5 text-sm text-coral-600">
               El monto debe ser mayor que 0 y no superar {payment.amountEth} ETH.
             </p>
           )}
         </div>
 
-        <div className="grid grid-cols-3 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-center">
+        {/* Reparto visual entre lo aprobado y lo pendiente */}
+        <div className="h-4 overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
+          <div
+            className="h-full rounded-full bg-emerald-500 transition-[width] duration-500"
+            style={{ width: `${valid && !totalWei.isZero() ? amountWei.mul(10000).div(totalWei).toNumber() / 100 : 0}%` }}
+          />
+        </div>
+
+        <div className="grid grid-cols-3 items-center gap-2 rounded-2xl bg-slate-100 p-3 text-center">
           <div>
-            <div className="text-[11px] text-slate-500">{isFull ? 'Se aprueba el pago' : 'Sub-pago aprobado'}</div>
-            <div className="font-mono text-sm font-bold text-emerald-600">{trimEth(valid ? amountWei : ethers.BigNumber.from(0))} ETH</div>
-            <div className="text-[10px] text-emerald-600">Cobrable de inmediato</div>
+            <div className="text-xs text-slate-600">{isFull ? 'Se aprueba el pago' : 'Parte aprobada'}</div>
+            <div className="font-display text-xl font-extrabold text-emerald-600">{trimEth(valid ? amountWei : ethers.BigNumber.from(0))} ETH</div>
+            <div className="text-xs text-emerald-600">Cobrable de inmediato</div>
           </div>
           <div className="flex justify-center text-slate-400">
             <ArrowRight className="h-4 w-4" />
           </div>
           <div>
-            <div className="text-[11px] text-slate-500">Queda pendiente</div>
-            <div className="font-mono text-sm font-bold text-slate-800">{trimEth(remaining)} ETH</div>
-            <div className="text-[10px] text-slate-500">{isFull ? 'Nada' : 'En el pago original'}</div>
+            <div className="text-xs text-slate-600">Queda pendiente</div>
+            <div className="font-display text-xl font-extrabold text-slate-800">{trimEth(remaining)} ETH</div>
+            <div className="text-xs text-slate-600">{isFull ? 'Nada' : 'En el pago original'}</div>
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-          ETH a enviar ahora (msg.value):{' '}
+        <div className="rounded-2xl bg-slate-100 px-3 py-2 text-xs text-slate-700">
+          Envías ahora:{' '}
           <span className="font-mono font-bold text-slate-900">{trimEth(valueToSend)} ETH</span>
-          <span className="text-slate-500"> — se usa primero lo ya depositado ({payment.payedEth} ETH)</span>
+          <span className="text-slate-600"> (se usa primero lo ya depositado: {payment.payedEth} ETH)</span>
         </div>
 
         <ModalActions

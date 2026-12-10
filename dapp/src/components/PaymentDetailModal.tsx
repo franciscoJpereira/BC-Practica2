@@ -4,6 +4,7 @@ import { PaymentRecord } from '../types/payment';
 import { getIpfsGatewayUrl } from '../services/ipfsService';
 import { PaymentIndex, ZERO_ADDRESS, formatShortId } from '../utils/paymentRules';
 import { ModalShell } from './ModalShell';
+import headerImg from '../assets/img/contrato.webp';
 import { StatusBadge, PaymentRelations } from './PaymentBadges';
 
 interface PaymentDetailModalProps {
@@ -14,9 +15,9 @@ interface PaymentDetailModalProps {
 }
 
 const Field: React.FC<{ label: string; value: string; mono?: boolean }> = ({ label, value, mono = true }) => (
-  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-    <div className="text-[10px] uppercase text-slate-500">{label}</div>
-    <div className={`mt-1 truncate text-slate-800 ${mono ? 'font-mono' : ''}`} title={value}>
+  <div className="rounded-2xl bg-slate-100 px-4 py-3">
+    <div className="text-xs text-slate-600">{label}</div>
+    <div className={`truncate font-semibold ${mono ? 'font-mono' : ''}`} title={value}>
       {value}
     </div>
   </div>
@@ -31,22 +32,23 @@ export const PaymentDetailModal: React.FC<PaymentDetailModalProps> = ({
 }) => (
   <ModalShell
     title={`Pago ${payment.shortId}`}
-    subtitle={`${payment.payedEth} / ${payment.amountEth} ETH fondeados`}
+    subtitle={`${payment.payedEth} de ${payment.amountEth} ETH depositados`}
     icon={<Receipt className="h-4 w-4" />}
     onClose={onClose}
+    image={headerImg}
     width="lg"
   >
-    <div className="space-y-3 text-xs">
+    <div className="space-y-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge payment={payment} />
-        {payment.approved && !payment.claimed && <span className="text-emerald-600">approved = true</span>}
-        {payment.wasSlashed && <span className="text-rose-700">wasSlashed = true</span>}
+        {payment.approved && !payment.claimed && <span className="text-emerald-600">Aprobado por el cliente</span>}
+        {payment.wasSlashed && <span className="text-rose-700">Cliente penalizado</span>}
       </div>
 
-      <Field label="ID completo (uint256)" value={payment.id} />
+      <Field label="Identificador" value={payment.id} />
       <div className="grid grid-cols-2 gap-2.5">
-        <Field label="Deudor" value={payment.debtor} />
-        <Field label="Beneficiario" value={payment.beneficiary} />
+        <Field label="Cliente" value={payment.debtor} />
+        <Field label="Proveedor" value={payment.beneficiary} />
         <Field
           label="Garante"
           value={
@@ -60,15 +62,15 @@ export const PaymentDetailModal: React.FC<PaymentDetailModalProps> = ({
         <Field label="Garantía depositada" value={`${payment.guarantorAmountEth} ETH`} />
         <Field label="Vencimiento" value={new Date(payment.dueTime * 1000).toLocaleString('es-ES')} mono={false} />
         <Field label="Contrato" value={contractAddress} />
-        <Field label="Cubierto con (paidWithPaymentId)" value={formatShortId(payment.paidWithPaymentId)} />
-        <Field label="Respalda a (paysPaymentId)" value={formatShortId(payment.paysPaymentId)} />
+        <Field label="Cubierto con el cobro" value={formatShortId(payment.paidWithPaymentId)} />
+        <Field label="Respalda la deuda" value={formatShortId(payment.paysPaymentId)} />
       </div>
 
       <PaymentRelations payment={payment} index={index} />
 
-      <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <div className="space-y-1.5 rounded-2xl bg-slate-100 p-3">
         <div className="flex items-center justify-between">
-          <span className="text-slate-500">Acuerdo (agreementCID)</span>
+          <span className="text-slate-600">Acuerdo</span>
           <a
             href={getIpfsGatewayUrl(payment.agreementCID)}
             target="_blank"
@@ -80,19 +82,19 @@ export const PaymentDetailModal: React.FC<PaymentDetailModalProps> = ({
           </a>
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-slate-500">Entregable (deliverableCID)</span>
+          <span className="text-slate-600">Entrega</span>
           {payment.deliverableCID ? (
             <a
               href={getIpfsGatewayUrl(payment.deliverableCID)}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-mono text-sky-600 hover:underline"
+              className="inline-flex items-center gap-1 font-mono text-emerald-700 hover:underline"
             >
               <span>{payment.deliverableCID.slice(0, 14)}…</span>
               <ExternalLink className="h-3 w-3" />
             </a>
           ) : (
-            <span className="font-mono text-slate-500">Pendiente</span>
+            <span className="font-mono text-slate-600">Pendiente</span>
           )}
         </div>
       </div>
@@ -102,10 +104,10 @@ export const PaymentDetailModal: React.FC<PaymentDetailModalProps> = ({
           href={getIpfsGatewayUrl(payment.agreementCID)}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 font-semibold text-white hover:bg-indigo-500"
+          className="btn btn-primary"
         >
           <FileText className="h-3.5 w-3.5" />
-          <span>Abrir acuerdo en el gateway</span>
+          <span>Abrir el acuerdo</span>
         </a>
       </div>
     </div>

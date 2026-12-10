@@ -6,7 +6,6 @@ import {
   Scissors,
   CheckCircle2,
   Filter,
-  ShieldAlert,
   Wallet,
   Gavel,
   Undo2,
@@ -33,6 +32,10 @@ import {
   shortAddress,
 } from '../utils/paymentRules';
 import { ActionButton, PaymentRelations, StatusBadge } from './PaymentBadges';
+import { RoleHeader, EmptyState } from './ui/RoleHeader';
+import { PaymentJourney } from './ui/PaymentJourney';
+import { PaymentTicket } from './ui/PaymentTicket';
+import emptyImg from '../assets/img/caja-vacia.webp';
 
 interface ClientDashboardProps {
   account: string;
@@ -73,7 +76,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   onSelectPaymentForLog,
 }) => {
   const [beneficiary, setBeneficiary] = useState<string>('');
-  const [amountEth, setAmountEth] = useState<string>('1');
+  const [amountEth, setAmountEth] = useState<string>('0.01');
   const [dueDays, setDueDays] = useState<string>('7');
   const [customDateTime, setCustomDateTime] = useState<string>('');
   const [agreementCID, setAgreementCID] = useState<string>('');
@@ -136,50 +139,41 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   return (
     <div className="space-y-6">
       {slashedCount > 0 && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-800">
-          <Flame className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+        <div className="flex items-start gap-3 rounded-2xl bg-coral-100 p-5 text-sm text-slate-900">
+          <Flame className="mt-0.5 h-5 w-5 shrink-0 text-coral-600" />
           <div>
             <div className="font-bold">Tu cuenta tiene {slashedCount} pago(s) penalizado(s).</div>
-            <div className="mt-0.5 text-rose-800">
-              No puedes crear pagos nuevos hasta fondear por completo las deudas penalizadas (pagando, aprobando o disputando). Si la cubres con un cruce, la penalización se levanta cuando se cobre.
+            <div className="mt-0.5">
+              No puedes crear pagos nuevos hasta depositar por completo las deudas penalizadas (pagando, aprobando o disputando). Si la cubres con un cruce, la penalización se levanta cuando se cobre.
             </div>
           </div>
         </div>
       )}
 
-      {/* KPIs del deudor */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
-          <span className="text-xs font-medium text-slate-500">Depositado en escrow</span>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900">{escrowTotal.toFixed(4)} ETH</div>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
-          <span className="text-xs font-medium text-slate-500">Entregables por revisar</span>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-amber-600">{pendingReviews}</div>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
-          <span className="text-xs font-medium text-slate-500">Deudas abiertas</span>
-          <div className="mt-1.5 font-mono text-2xl font-bold text-emerald-600">{myOpenDebts.length}</div>
-        </div>
-      </div>
+      <RoleHeader
+        role="client"
+        title="Encarga con tranquilidad"
+        text="Deposita el pago, revisa la entrega y apruébala cuando esté como acordaron."
+        stats={[
+          { label: 'Depositado en el contrato', value: escrowTotal, decimals: 4, unit: 'ETH' },
+          { label: 'Entregas por revisar', value: pendingReviews },
+          { label: 'Pagos abiertos', value: myOpenDebts.length },
+        ]}
+      />
 
       {/* createPayment (+ pay opcional) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-lg">
-        <div className="mb-4 border-b border-slate-200 pb-3.5">
-          <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-            <PlusCircle className="h-4 w-4 text-emerald-600" />
-            <span>Crear pago diferido (createPayment)</span>
-          </h2>
-          <p className="text-xs text-slate-500">
-            Registra el compromiso de pago con el acuerdo de servicio guardado en IPFS.
-          </p>
+      <div className="panel p-5 sm:p-7">
+        <div className="mb-6">
+          <h2 className="text-2xl font-extrabold">Crear un pago</h2>
+          <p className="text-sm text-slate-600">Indica a quién pagas, cuánto y hasta cuándo. Adjunta el acuerdo y listo.</p>
         </div>
 
-        <form onSubmit={handleSubmitCreate} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div>
-              <label htmlFor="cp-beneficiary" className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
-                Proveedor (beneficiario)
+        <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <form onSubmit={handleSubmitCreate} className="min-w-0 space-y-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,.6fr)_minmax(0,1fr)]">
+            <div className="sm:col-span-2">
+              <label htmlFor="cp-beneficiary" className="field-label">
+                Dirección del proveedor
               </label>
               <input
                 id="cp-beneficiary"
@@ -188,13 +182,13 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                 value={beneficiary}
                 onChange={(e) => setBeneficiary(e.target.value)}
                 placeholder="0x..."
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                className="field font-mono"
               />
             </div>
 
             <div>
-              <label htmlFor="cp-amount" className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
-                Importe (ETH)
+              <label htmlFor="cp-amount" className="field-label">
+                Importe en ETH
               </label>
               <input
                 id="cp-amount"
@@ -204,15 +198,15 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                 required
                 value={amountEth}
                 onChange={(e) => setAmountEth(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                className="field font-bold"
               />
             </div>
 
             <div>
-              <label htmlFor="cp-due" className="block text-xs font-semibold uppercase tracking-wider text-slate-700">
+              <label htmlFor="cp-due" className="field-label">
                 Vencimiento
               </label>
-              <div className="mt-1.5 flex gap-2">
+              <div className="flex gap-2">
                 <select
                   id="cp-due"
                   value={dueDays}
@@ -220,7 +214,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                     setDueDays(e.target.value);
                     setCustomDateTime('');
                   }}
-                  className="w-28 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                  className="field !w-32 shrink-0 !px-2.5"
                 >
                   <option value="1">+24 horas</option>
                   <option value="3">+3 días</option>
@@ -233,15 +227,15 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                   aria-label="Fecha de vencimiento personalizada"
                   value={customDateTime}
                   onChange={(e) => setCustomDateTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-700 focus:border-indigo-500 focus:outline-none"
+                  className="field min-w-0 !px-2.5"
                 />
               </div>
             </div>
           </div>
 
           <IPFSManager
-            label="Acuerdo de servicio en IPFS (agreementCID)"
-            helperText="Sube el contrato PDF/Markdown a Kubo (127.0.0.1:5001) para obtener el agreementCID."
+            label="Acuerdo de servicio"
+            helperText="El documento queda guardado en IPFS y vinculado a este pago."
             currentCid={agreementCID}
             onCidGenerated={(cid) => setAgreementCID(cid)}
             accentColor="emerald"
@@ -249,8 +243,8 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
           {/* Garante designado (opcional) */}
           <div
-            className={`rounded-xl border p-4 transition ${
-              withGuarantor ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200 bg-slate-50/60'
+            className={`rounded-2xl p-4 transition-colors ${
+              withGuarantor ? 'bg-mango-100' : 'bg-slate-100'
             }`}
           >
             <label className="flex cursor-pointer items-start gap-2.5">
@@ -258,22 +252,22 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                 type="checkbox"
                 checked={withGuarantor}
                 onChange={(e) => setWithGuarantor(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 bg-white text-amber-500 focus:ring-amber-400"
+                className="mt-0.5 h-5 w-5 shrink-0"
               />
               <span>
-                <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-700">
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
-                  Designar un garante (opcional)
+                <span className="flex items-center gap-1.5 text-sm font-bold">
+                  <ShieldCheck className="h-4 w-4 text-mango-600" />
+                  Añadir un garante (opcional)
                 </span>
-                <span className="mt-0.5 block text-xs text-slate-500">
+                <span className="mt-0.5 block text-sm text-slate-600">
                   La cuenta que elijas recibe la invitación en su vista de Garante y respalda el pago depositando ETH
-                  (addGuarantor) antes del vencimiento.
+                  antes del vencimiento.
                 </span>
               </span>
             </label>
 
             {withGuarantor && (
-              <div className="mt-3 space-y-2 pl-6">
+              <div className="mt-3 animate-fade-in space-y-2 pl-7">
                 <input
                   id="cp-guarantor"
                   type="text"
@@ -282,24 +276,24 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                   value={guarantorInput}
                   onChange={(e) => setGuarantorInput(e.target.value)}
                   placeholder="0x... dirección del garante"
-                  className={`w-full rounded-xl border bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:outline-none ${
-                    guarantorError && guarantorTrim ? 'border-rose-400 focus:border-rose-500' : 'border-slate-200 focus:border-amber-500'
+                  className={`field font-mono ${
+                    guarantorError && guarantorTrim ? '!border-coral-500' : ''
                   }`}
                 />
-                {guarantorError && guarantorTrim && <p className="text-xs text-rose-700">{guarantorError}</p>}
+                {guarantorError && guarantorTrim && <p className="text-sm text-coral-600">{guarantorError}</p>}
                 {guarantorIsMe && (
-                  <p className="text-xs text-amber-800">
+                  <p className="text-sm text-mango-800">
                     Eres tú mismo: el contrato lo permite, pero no aporta el respaldo de un tercero.
                   </p>
                 )}
-                <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-slate-600">
+                <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
                   <li>
-                    La designación se registra en el log IPFS firmada por ti; el contrato no la guarda. Hasta que el garante
+                    La designación se guarda en el registro de actividad, no en el contrato. Hasta que el garante
                     deposite, otra cuenta podría ocupar el lugar llamando directamente al contrato.
                   </li>
                   <li>
                     Con garante, el pago se crea sin depositar: si estuviera pagado por completo, el contrato ya no acepta
-                    garantías. Podrás fondearlo después con «Fondear».
+                    garantías. Podrás fondearlo después con «Depositar».
                   </li>
                 </ul>
               </div>
@@ -308,7 +302,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <label
-              className={`inline-flex items-center gap-2 text-xs text-slate-700 ${
+              className={`inline-flex items-center gap-2.5 text-sm text-slate-800 ${
                 withGuarantor ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
               }`}
               title={withGuarantor ? 'Con garante designado el pago se crea sin depositar' : undefined}
@@ -318,18 +312,18 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                 checked={effectiveFund}
                 disabled={withGuarantor}
                 onChange={(e) => setFundImmediately(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 bg-white text-emerald-600 focus:ring-indigo-500"
+                className="h-5 w-5 shrink-0"
               />
-              <span>Depositar el importe completo al crear (pay)</span>
+              <span>Depositar el importe completo al crear</span>
             </label>
 
             <button
               type="submit"
               disabled={creating || !agreementCID.trim() || slashedCount > 0 || !!guarantorError}
               title={slashedCount > 0 ? 'Cuenta penalizada: no puede crear pagos' : undefined}
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-md transition hover:bg-indigo-500 disabled:opacity-50"
+              className="btn btn-primary px-6 py-3 text-base"
             >
-              <PlusCircle className="h-4 w-4" />
+              <PlusCircle className="h-5 w-5" />
               <span>
                 {creating
                   ? 'Procesando...'
@@ -340,28 +334,36 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
             </button>
           </div>
         </form>
+
+        <PaymentTicket
+          amountEth={amountEth}
+          beneficiary={beneficiary.trim()}
+          dueDate={customDateTime ? new Date(customDateTime) : new Date(Date.now() + Math.max(1, parseInt(dueDays, 10) || 7) * 86400000)}
+          hasAgreement={!!agreementCID.trim()}
+          guarantor={withGuarantor ? guarantorTrim : ''}
+          willFund={effectiveFund}
+        />
+        </div>
       </div>
 
       {/* Mis deudas */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800">Mis pagos como deudor</h3>
-            <p className="text-xs text-slate-500">
-              Fondea, revisa entregables, aprueba total o parcialmente, disputa o salda con un cobro propio.
+            <h2 className="text-2xl font-extrabold">Mis pagos</h2>
+            <p className="text-sm text-slate-600">
+              Deposita fondos, revisa entregas y aprueba todo o una parte.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setOnlyMyDebts(!onlyMyDebts)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-              onlyMyDebts
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
-                : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold transition ${
+              onlyMyDebts ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-slate-700 hover:text-slate-900'
             }`}
           >
             <Filter className="h-3.5 w-3.5" />
-            <span>{onlyMyDebts ? 'Solo mis deudas' : 'Todos los pagos'}</span>
+            <span>{onlyMyDebts ? 'Solo los míos' : 'Todos los pagos'}</span>
           </button>
         </div>
 
@@ -379,79 +381,80 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
             return (
               <div
                 key={payment.id}
-                className="rounded-2xl border border-slate-200 bg-white shadow-sm p-5 transition hover:border-slate-300"
+                className="panel p-5 transition hover:border-indigo-300 sm:p-6"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => onOpenDetail(payment)}
-                        className="font-mono text-sm font-bold text-slate-900 hover:text-emerald-700"
+                        className="font-display text-xl font-extrabold hover:text-indigo-600"
                         title="Ver todos los datos del pago"
                       >
                         Pago {payment.shortId}
                       </button>
                       <StatusBadge payment={payment} />
                     </div>
-                    <p className="mt-0.5 font-mono text-xs text-slate-500">
-                      Beneficiario: <span className="text-slate-800">{shortAddress(payment.beneficiary)}</span>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Para <span className="font-mono text-slate-900">{shortAddress(payment.beneficiary)}</span>
                       {!mine && (
                         <>
-                          {' '}· Deudor: <span className="text-slate-800">{shortAddress(payment.debtor)}</span>
+                          {' '}de <span className="font-mono text-slate-900">{shortAddress(payment.debtor)}</span>
                         </>
                       )}
                     </p>
                   </div>
-                  <div className="text-right">
-                    <div className="font-mono text-lg font-bold text-emerald-600">
-                      {payment.payedEth} / {payment.amountEth} ETH
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      Vence: {new Date(payment.dueTime * 1000).toLocaleString('es-ES')}
+                  <div className="w-full sm:w-auto sm:text-right">
+                    <div className="font-display text-2xl font-extrabold leading-tight">{payment.amountEth} ETH</div>
+                    <div className="text-sm text-slate-600">{payment.payedEth} ETH depositados</div>
+                    <div className="text-sm text-slate-600">
+                      Vence el {new Date(payment.dueTime * 1000).toLocaleString('es-ES')}
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-500">Acuerdo</span>
+                <PaymentJourney payment={payment} index={index} />
+
+                <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="rounded-2xl bg-slate-100 px-4 py-3">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-bold">Acuerdo</span>
                       <a
                         href={getIpfsGatewayUrl(payment.agreementCID)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-emerald-600 hover:underline"
+                        className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:underline"
                       >
                         <span>Abrir</span>
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     </div>
-                    <p className="mt-1 truncate font-mono text-xs text-slate-800">{payment.agreementCID}</p>
+                    <p className="mt-0.5 truncate font-mono text-xs text-slate-600">{payment.agreementCID}</p>
                   </div>
                   <div
-                    className={`rounded-xl border p-3 ${
-                      payment.deliverableCID ? 'border-sky-500/30 bg-sky-500/5' : 'border-slate-200 bg-slate-50'
+                    className={`rounded-2xl px-4 py-3 ${
+                      payment.deliverableCID ? 'bg-emerald-100' : 'bg-slate-100'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-700">Entregable del proveedor</span>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-bold">Entrega del proveedor</span>
                       {payment.deliverableCID ? (
                         <a
                           href={getIpfsGatewayUrl(payment.deliverableCID)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold text-sky-600 hover:underline"
+                          className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-800 hover:underline"
                         >
                           <span>Revisar</span>
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       ) : (
-                        <span className="text-[11px] text-slate-500">Sin envío aún</span>
+                        <span className="text-sm text-slate-600">Pendiente</span>
                       )}
                     </div>
-                    <p className="mt-1 truncate font-mono text-xs text-slate-800">
-                      {payment.deliverableCID || 'El proveedor aún no registró el entregable'}
+                    <p className={`mt-0.5 truncate text-xs text-slate-600 ${payment.deliverableCID ? 'font-mono' : ''}`}>
+                      {payment.deliverableCID || 'El proveedor aún no ha entregado'}
                     </p>
                   </div>
                 </div>
@@ -462,13 +465,13 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                   <div className="flex items-center gap-2">
                     <ActionButton
                       onClick={() => onOpenDetail(payment)}
-                      icon={<Info className="h-3.5 w-3.5 text-emerald-600" />}
+                      icon={<Info className="h-3.5 w-3.5 text-indigo-600" />}
                       label="Detalle"
                     />
                     <ActionButton
                       onClick={() => onSelectPaymentForLog(payment.id)}
                       icon={<Filter className="h-3.5 w-3.5" />}
-                      label="Ver en el log"
+                      label="Actividad"
                     />
                   </div>
 
@@ -479,7 +482,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                           tone="emerald"
                           onClick={() => onOpenFundModal(payment)}
                           icon={<Wallet className="h-3.5 w-3.5" />}
-                          label="Fondear"
+                          label="Depositar"
                         />
                       )}
                       {crossPayAvailable && (
@@ -511,7 +514,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                           tone="emerald"
                           onClick={() => onOpenSplitModal(payment)}
                           icon={<Scissors className="h-3.5 w-3.5" />}
-                          label="Aprobar parcial"
+                          label="Aprobar una parte"
                         />
                       )}
                       {canApprove(payment, account) && (
@@ -519,7 +522,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                           tone="primary"
                           onClick={() => onApprove(payment.id).catch(() => undefined)}
                           icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-                          label="Aprobar entregable"
+                          label="Aprobar entrega"
                         />
                       )}
                     </div>
@@ -530,12 +533,11 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
           })}
 
           {visiblePayments.length === 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-8 text-center">
-              <ShieldAlert className="mx-auto h-8 w-8 text-slate-500" />
-              <p className="mt-2 text-sm font-medium text-slate-700">
-                {account ? 'No hay pagos para este filtro.' : 'Conecta MetaMask para ver tus pagos.'}
-              </p>
-            </div>
+            <EmptyState
+              image={emptyImg}
+              title={account ? 'Todavía no hay pagos aquí' : 'Conecta MetaMask para ver tus pagos'}
+              text={account ? 'Crea el primero con el formulario de arriba.' : undefined}
+            />
           )}
         </div>
       </div>

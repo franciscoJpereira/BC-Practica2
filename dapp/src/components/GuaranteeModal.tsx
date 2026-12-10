@@ -4,6 +4,7 @@ import { ethers } from 'ethers';
 import { PaymentRecord } from '../types/payment';
 import { remainingWei, shortAddress } from '../utils/paymentRules';
 import { ModalShell, ModalActions } from './ModalShell';
+import headerImg from '../assets/img/escudo.webp';
 
 interface GuaranteeModalProps {
   payment: PaymentRecord;
@@ -41,45 +42,45 @@ export const GuaranteeModal: React.FC<GuaranteeModalProps> = ({ payment, onClose
 
   return (
     <ModalShell
-      title="Ser garante (addGuarantor)"
-      subtitle={`Pago ${payment.shortId} · ${payment.amountEth} ETH`}
+      title="Respaldar este pago"
+      subtitle={`Pago ${payment.shortId} de ${payment.amountEth} ETH`}
       icon={<ShieldCheck className="h-4 w-4" />}
       onClose={onClose}
+      image={headerImg}
+      tone="mango"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-5 text-sm">
         <div className="grid grid-cols-2 gap-2.5">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-            <div className="text-[10px] uppercase text-slate-500">Deudor</div>
+          <div className="rounded-2xl bg-slate-100 px-4 py-3">
+            <div className="text-xs text-slate-600">Cliente</div>
             <div className="mt-1 font-mono text-slate-800">{shortAddress(payment.debtor)}</div>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-            <div className="text-[10px] uppercase text-slate-500">Beneficiario</div>
+          <div className="rounded-2xl bg-slate-100 px-4 py-3">
+            <div className="text-xs text-slate-600">Proveedor</div>
             <div className="mt-1 font-mono text-slate-800">{shortAddress(payment.beneficiary)}</div>
           </div>
         </div>
 
         <ul className="list-disc space-y-1 pl-4 text-slate-700">
           <li>
-            Si el deudor no paga a tiempo y hay entregable, el beneficiario se queda con tu depósito
-            (<code className="font-mono">slashPayer</code> o <code className="font-mono">executeGuarantee</code>).
+            Si el cliente no paga a tiempo y hay una entrega, el proveedor puede quedarse con tu depósito.
           </li>
           <li>
-            Si el deudor paga por completo o cubre la deuda con un cruce, recuperas tu depósito con{' '}
-            <code className="font-mono">withdrawGuarantee</code>.
+            Si el cliente paga por completo o cubre la deuda con otro cobro, recuperas tu depósito desde «Mis garantías».
           </li>
         </ul>
 
         <div>
           <div className="flex items-center justify-between">
-            <label htmlFor="guarantee-amount" className="font-semibold uppercase tracking-wider text-slate-700">
-              Depósito de garantía (ETH)
+            <label htmlFor="guarantee-amount" className="text-sm font-bold">
+              Tu garantía en ETH
             </label>
             <button
               type="button"
               onClick={() => setAmountEth(suggested)}
-              className="rounded border border-slate-300 bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-emerald-700 hover:border-indigo-500/50"
+              className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-200"
             >
-              Cubrir lo pendiente ({suggested} ETH)
+              Cubrir todo lo pendiente
             </button>
           </div>
           <input
@@ -90,7 +91,7 @@ export const GuaranteeModal: React.FC<GuaranteeModalProps> = ({ payment, onClose
             required
             value={amountEth}
             onChange={(e) => setAmountEth(e.target.value)}
-            className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            className="field mt-2 !text-xl font-bold"
           />
         </div>
 
@@ -99,6 +100,7 @@ export const GuaranteeModal: React.FC<GuaranteeModalProps> = ({ payment, onClose
           submitting={submitting}
           disabled={!valid}
           submitLabel={`Depositar ${amountEth || '0'} ETH`}
+          tone="amber"
           icon={<ShieldCheck className="h-4 w-4" />}
         />
       </form>

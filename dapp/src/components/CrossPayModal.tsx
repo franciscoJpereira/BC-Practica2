@@ -4,6 +4,7 @@ import { ethers } from 'ethers';
 import { PaymentRecord } from '../types/payment';
 import { crossPayProblem, isBeneficiary, remainingWei, shortAddress } from '../utils/paymentRules';
 import { ModalShell, ModalActions } from './ModalShell';
+import headerImg from '../assets/img/monedas.webp';
 
 interface CrossPayModalProps {
   debt: PaymentRecord;
@@ -46,20 +47,22 @@ export const CrossPayModal: React.FC<CrossPayModalProps> = ({ debt, account, pay
 
   return (
     <ModalShell
-      title="Saldar con un cobro (payWithPayment)"
-      subtitle={`Deuda ${debt.shortId} · Pendiente: ${owedEth} ETH`}
+      title="Saldar con un cobro"
+      subtitle={`Pago ${debt.shortId} con ${owedEth} ETH pendientes`}
       icon={<Link2 className="h-4 w-4" />}
       onClose={onClose}
+      image={headerImg}
+      tone="indigo"
       width="lg"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-5 text-sm">
         <p className="text-slate-700">
           Elige un pago del que seas beneficiario. Cubre los {owedEth} ETH pendientes y, si es mayor, se divide.
-          Tu acreedor cobrará cuando ese pago esté fondeado y aprobado (o vencido con entregable).
+          Tu acreedor cobrará cuando ese pago esté depositado y aprobado (o vencido con entrega).
         </p>
 
         {candidates.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-slate-500">
+          <div className="rounded-2xl bg-slate-100 p-4 text-center text-slate-600">
             No tienes cobros pendientes con los que saldar esta deuda.
           </div>
         ) : (
@@ -67,11 +70,11 @@ export const CrossPayModal: React.FC<CrossPayModalProps> = ({ debt, account, pay
             {candidates.map(({ p, problem }) => (
               <label
                 key={p.id}
-                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${
+                className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 px-4 py-3 transition-colors ${
                   problem
                     ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
                     : selected === p.id
-                    ? 'border-violet-500/60 bg-violet-500/10'
+                    ? 'border-indigo-500 bg-indigo-100'
                     : 'border-slate-200 bg-slate-50 hover:border-slate-300'
                 }`}
               >
@@ -86,15 +89,15 @@ export const CrossPayModal: React.FC<CrossPayModalProps> = ({ debt, account, pay
                 />
                 <div className="flex-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-slate-900">Pago {p.shortId}</span>
-                    <span className="font-mono text-violet-700">
+                    <span className="font-bold">Pago {p.shortId}</span>
+                    <span className="font-mono text-indigo-700">
                       {p.payedEth} / {p.amountEth} ETH
                     </span>
                   </div>
-                  <div className="mt-0.5 text-slate-500">
-                    Te lo debe {shortAddress(p.debtor)} · vence {new Date(p.dueTime * 1000).toLocaleDateString('es-ES')}
+                  <div className="mt-0.5 text-slate-600">
+                    Te lo debe {shortAddress(p.debtor)} y vence el {new Date(p.dueTime * 1000).toLocaleDateString('es-ES')}
                   </div>
-                  {problem && <div className="mt-1 text-amber-700">{problem}</div>}
+                  {problem && <div className="mt-1 text-mango-800">{problem}</div>}
                 </div>
               </label>
             ))}

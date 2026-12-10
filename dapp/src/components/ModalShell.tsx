@@ -8,6 +8,9 @@ interface ModalShellProps {
   onClose: () => void;
   children: React.ReactNode;
   width?: 'md' | 'lg';
+  /** Ilustración decorativa de la cabecera */
+  image?: string;
+  tone?: 'indigo' | 'emerald' | 'mango' | 'coral';
 }
 
 /** Contenedor común de las ventanas modales de la dApp. */
@@ -18,7 +21,11 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   onClose,
   children,
   width = 'md',
+  image,
+  tone = 'indigo',
 }) => {
+  const toneBg = { indigo: 'bg-indigo-200', emerald: 'bg-emerald-200', mango: 'bg-mango-200', coral: 'bg-coral-100' }[tone];
+
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -29,7 +36,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   return (
   <div
-    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm"
+    className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center overflow-y-auto bg-indigo-950/60 p-4"
     onClick={onClose}
   >
     <div
@@ -37,25 +44,24 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       aria-modal="true"
       aria-label={title}
       onClick={(e) => e.stopPropagation()}
-      className={`w-full ${width === 'lg' ? 'max-w-lg' : 'max-w-md'} rounded-2xl border border-slate-200 bg-white shadow-2xl`}
+      className={`w-full ${width === 'lg' ? 'max-w-xl' : 'max-w-lg'} my-auto animate-pop-in rounded-[2rem] bg-white shadow-lift`}
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-            {icon}
-          </div>
+      <div className={`relative flex items-start justify-between rounded-t-[2rem] px-6 py-5 ${toneBg}`}>
+        <div className={`flex items-center gap-3 ${image ? 'min-h-[4.5rem] pr-28' : ''}`}>
+          {!image && <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white">{icon}</div>}
           <div>
-            <h3 className="text-sm font-bold text-slate-900">{title}</h3>
-            {subtitle && <p className="font-mono text-xs text-slate-500">{subtitle}</p>}
+            <h3 className="text-2xl font-extrabold leading-tight">{title}</h3>
+            {subtitle && <p className="mt-0.5 text-sm text-slate-700">{subtitle}</p>}
           </div>
         </div>
+        {image && <img src={image} alt="" className="pointer-events-none absolute -top-8 right-12 w-36" />}
         <button
           type="button"
           onClick={onClose}
           aria-label="Cerrar"
-          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+          className="relative rounded-xl p-2 hover:bg-white/60"
         >
-          <X className="h-4 w-4" />
+          <X className="h-5 w-5" />
         </button>
       </div>
       <div className="p-6">{children}</div>
@@ -74,23 +80,23 @@ export const ModalActions: React.FC<{
 }> = ({ onCancel, submitLabel, submitting, disabled, tone = 'emerald', icon }) => {
   const tones = {
     emerald: 'bg-indigo-600 text-white hover:bg-indigo-500',
-    rose: 'bg-rose-600 text-white hover:bg-rose-500',
-    amber: 'bg-amber-400 text-amber-950 hover:bg-amber-300',
-    sky: 'bg-sky-600 text-white hover:bg-sky-500',
+    rose: 'bg-coral-600 text-white hover:bg-coral-500',
+    amber: 'bg-mango-400 text-indigo-950 hover:bg-mango-300',
+    sky: 'bg-indigo-600 text-white hover:bg-indigo-500',
   };
   return (
     <div className="flex items-center justify-end gap-2.5 pt-2">
       <button
         type="button"
         onClick={onCancel}
-        className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+        className="btn btn-quiet"
       >
         Cancelar
       </button>
       <button
         type="submit"
         disabled={submitting || disabled}
-        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold shadow-sm transition disabled:opacity-50 ${tones[tone]}`}
+        className={`btn shadow-key ${tones[tone]}`}
       >
         {icon}
         <span>{submitting ? 'Firmando en MetaMask...' : submitLabel}</span>

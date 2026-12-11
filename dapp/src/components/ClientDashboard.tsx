@@ -286,16 +286,10 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                     Eres tú mismo: el contrato lo permite, pero no aporta el respaldo de un tercero.
                   </p>
                 )}
-                <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
-                  <li>
-                    La designación se guarda en el registro de actividad, no en el contrato. Hasta que el garante
-                    deposite, otra cuenta podría ocupar el lugar llamando directamente al contrato.
-                  </li>
-                  <li>
-                    Con garante, el pago se crea sin depositar: si estuviera pagado por completo, el contrato ya no acepta
-                    garantías. Podrás fondearlo después con «Depositar».
-                  </li>
-                </ul>
+                <p className="text-xs text-slate-700">
+                  Solo esa cuenta podrá respaldar el pago. Se crea sin depositar para que el garante pueda entrar;
+                  podrás depositar después con «Depositar».
+                </p>
               </div>
             )}
           </div>

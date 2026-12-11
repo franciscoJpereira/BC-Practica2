@@ -150,7 +150,7 @@ export const GuarantorDashboard: React.FC<GuarantorDashboardProps> = ({
         <div>
           <h2 className="text-2xl font-extrabold">Mis garantías</h2>
           <p className="text-sm text-slate-600">
-            Si el cliente paga o cubre la deuda, recuperas tu depósito. Si no paga a tiempo, el proveedor puede quedárselo.
+            Recuperas tu depósito cuando el cliente deposita el total o el pago se cobra. Si no paga a tiempo, el proveedor puede quedárselo.
           </p>
         </div>
         {myGuarantees.length === 0 ? (
@@ -174,7 +174,7 @@ export const GuarantorDashboard: React.FC<GuarantorDashboardProps> = ({
                   canWithdrawGuarantee(p, account)
                     ? 'withdrawGuarantee: devuelve tu depósito'
                     : guaranteeLocked(p)
-                    ? 'Disponible cuando la deuda esté pagada, cubierta por un cruce o penalizada'
+                    ? 'Disponible cuando el pago esté depositado por completo o cobrado'
                     : 'No queda depósito: ya se retiró o se ejecutó'
                 }
                 onClick={() => onWithdrawGuarantee(p.id).catch(() => undefined)}

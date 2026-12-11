@@ -38,11 +38,7 @@ export interface PaymentRecord {
   guarantorAmountWei: string;
   guarantorAmountEth: string;
   parentPaymentId?: string;
-  /**
-   * Garante elegido por el deudor al crear el pago. Es un acuerdo registrado en el
-   * log IPFS, no lo exige el contrato: hasta que esa cuenta llame a addGuarantor,
-   * cualquier otra podría ocupar el lugar.
-   */
+  /** Garante elegido por el deudor (designatedGuarantor en el contrato). Solo esa cuenta puede llamar a addGuarantor. */
   designatedGuarantor?: string;
 }
 

@@ -1,11 +1,11 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { ethers } from 'ethers';
 import { DELAYED_PAYMENT_ABI, DEFAULT_CONTRACT_ADDRESS } from '../contracts/DelayedPaymentABI';
 import { describeTxError } from '../contracts/errors';
-import { ActivityEventType, IpfsLogEntry, PaymentRecord, UserRole } from '../types/payment';
+import { ActivityEventType, PaymentRecord, UserRole } from '../types/payment';
 import { ipfsLogService } from '../services/ipfsLogService';
 import { addresses } from '../contracts/addresses';
-import { designationsFromLog, formatShortId, splitValueNeeded } from '../utils/paymentRules';
+import { ZERO_ADDRESS, formatShortId, splitValueNeeded } from '../utils/paymentRules';
 
 declare global {
   interface Window {
@@ -148,18 +148,8 @@ export function useDelayedPayment() {
     return saved ? parseInt(saved, 10) : addresses.startBlock || 0;
   });
   const [isContractDeployed, setIsContractDeployed] = useState<boolean>(false);
-  const [chainPayments, setPayments] = useState<PaymentRecord[]>([]);
-  const [logEntries, setLogEntries] = useState<IpfsLogEntry[]>([]);
-
-  // El garante designado vive en el log IPFS: se escucha el log y se cruza con los pagos on-chain.
-  useEffect(() => ipfsLogService.subscribe(setLogEntries), []);
-
-  const payments = useMemo<PaymentRecord[]>(() => {
-    const designations = designationsFromLog(logEntries, chainPayments);
-    return chainPayments.map((p) =>
-      designations.has(p.id) ? { ...p, designatedGuarantor: designations.get(p.id) } : p
-    );
-  }, [chainPayments, logEntries]);
+  // El garante designado se lee del contrato (designatedGuarantor) junto con cada pago.
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [slashedCount, setSlashedCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(false);
   const [txPending, setTxPending] = useState<string | null>(null);
@@ -286,7 +276,13 @@ export function useDelayedPayment() {
         const fetched = await Promise.all(
           ids.map(async (id) => {
             try {
-              return toRecord(id, await contract.payments(id), parentOf.get(id));
+              const [raw, designated] = await Promise.all([
+                contract.payments(id),
+                contract.designatedGuarantor(id).catch(() => ZERO_ADDRESS),
+              ]);
+              const record = toRecord(id, raw, parentOf.get(id));
+              if (designated && designated !== ZERO_ADDRESS) record.designatedGuarantor = designated;
+              return record;
             } catch (itemErr) {
               console.warn('Error leyendo pago individual:', id, itemErr);
               return null;
@@ -459,7 +455,7 @@ export function useDelayedPayment() {
     beneficiary: string;
     agreementCID: string;
     fundImmediately?: boolean;
-    /** Opcional: garante elegido por el deudor (se registra en el log IPFS, no on-chain). */
+    /** Opcional: garante elegido por el deudor. Se guarda en el contrato (createPaymentWithGuarantor). */
     designatedGuarantor?: string;
   }) => {
     const beneficiary = ethers.utils.getAddress(params.beneficiary.trim());
@@ -474,34 +470,23 @@ export function useDelayedPayment() {
     }
 
     const receipt = await runTx(
-      'Creando el pago (createPayment)...',
-      (c) => c.createPayment(params.dueTime, amountWei, beneficiary, params.agreementCID),
+      designated ? 'Creando el pago con garante (createPaymentWithGuarantor)...' : 'Creando el pago (createPayment)...',
+      (c) =>
+        designated
+          ? c.createPaymentWithGuarantor(params.dueTime, amountWei, beneficiary, params.agreementCID, designated)
+          : c.createPayment(params.dueTime, amountWei, beneficiary, params.agreementCID),
       {
         paymentId: (r) => idFromEvent(r, 'NewPayment', '_id') || '0',
-        type: 'MILESTONE_STARTED',
+        type: designated ? 'GUARANTOR_DESIGNATED' : 'MILESTONE_STARTED',
         role: 'client',
-        message: `Pago creado por ${params.amountEth} ETH con el acuerdo en IPFS.`,
+        message: designated
+          ? `Pago creado por ${params.amountEth} ETH. Garante designado en el contrato: ${designated}.`
+          : `Pago creado por ${params.amountEth} ETH con el acuerdo en IPFS.`,
         cidAttachment: params.agreementCID,
       }
     );
 
     const newId = idFromEvent(receipt, 'NewPayment', '_id');
-    if (designated && newId) {
-      try {
-        await ipfsLogService.addEvent({
-          paymentId: newId,
-          type: 'GUARANTOR_DESIGNATED',
-          author: account,
-          role: 'client',
-          message: `El deudor designa a ${designated} como garante. Debe depositar la garantía con addGuarantor antes del vencimiento.`,
-          designatedGuarantor: designated,
-          txHash: receipt.transactionHash,
-        });
-      } catch (logErr) {
-        console.warn('No se pudo registrar el garante designado en el log IPFS:', logErr);
-        setError('El pago se creó, pero no se pudo registrar el garante designado en el log IPFS.');
-      }
-    }
     if (params.fundImmediately && newId) {
       await fundPayment(newId, params.amountEth);
     }

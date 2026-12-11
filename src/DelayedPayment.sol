@@ -72,6 +72,9 @@ interface PaymentErrors {
     error NotGuarantor(address caller, uint256 paymentId);
 
     error GuaranteeNotRefundable(uint256 paymentId);
+
+    //Only the guarantor designated by the debtor can back the payment
+    error NotDesignatedGuarantor(address caller, uint256 paymentId);
 }
 
 contract DelayPayment {
@@ -118,9 +121,15 @@ contract DelayPayment {
     event GuaranteeRefunded(uint256 indexed paymentId, address indexed guarantor, uint256 amount);
     event GuaranteeExecuted(uint256 indexed paymentId, address indexed guarantor, address indexed claimant, uint256 amount);
     event DisputeSettled(uint256 indexed paymentId, address indexed claimant, uint256 totalAmount);
+    //guarantor == address(0) means the designation was cancelled
+    event GuarantorDesignated(uint256 indexed paymentId, address indexed debtor, address indexed guarantor);
 
     mapping(uint256 => Payment) public payments;
     mapping(address => uint256 slashedPayments) public slashed;
+
+    //Guarantor chosen by the debtor (address(0) = anyone may back the payment).
+    //Kept outside Payment so the payments() getter keeps its layout.
+    mapping(uint256 => address) public designatedGuarantor;
 
     //Used to generate unique IDs for the different payments
     uint256 private counter;
@@ -240,6 +249,68 @@ contract DelayPayment {
             revert PaymentErrors.NotInTime();
         }
         return _createPayment(msg.sender, _dueTime, _amount, _beneficiary, _agreementCID);
+    }
+
+    /*
+        @dev creates a new payment commitment and designates who may back it as guarantor,
+        in a single transaction. Same arguments and requirements as createPayment, plus:
+            - _guarantor must not be address(0) nor the beneficiary
+    */
+    function createPaymentWithGuarantor(
+        uint256 _dueTime,
+        uint256 _amount,
+        address _beneficiary,
+        string calldata _agreementCID,
+        address _guarantor
+    ) public unslashed(msg.sender) returns(uint256 id) {
+        if (_dueTime <= block.timestamp) {
+            revert PaymentErrors.NotInTime();
+        }
+        if (_guarantor == address(0)) {
+            revert PaymentErrors.InvalidGuarantor();
+        }
+        id = _createPayment(msg.sender, _dueTime, _amount, _beneficiary, _agreementCID);
+        _designateGuarantor(id, _guarantor);
+    }
+
+    /*
+        @dev the debtor designates (or, with address(0), cancels) the only account allowed
+        to back _paymentId with addGuarantor.
+
+        - Requirements
+            - caller must be the debtor
+            - same state requirements as addGuarantor (open, unpaid, before dueTime, no guarantor yet)
+            - _guarantor cannot be the beneficiary
+    */
+    function designateGuarantor(uint256 _paymentId, address _guarantor) external paymentExists(_paymentId) notClaimed(_paymentId) {
+        if (payments[_paymentId].debtor != msg.sender) {
+            revert PaymentErrors.NotYourDebt(msg.sender, _paymentId);
+        }
+        _designateGuarantor(_paymentId, _guarantor);
+    }
+
+    function _designateGuarantor(uint256 _paymentId, address _guarantor) private {
+        Payment storage p = payments[_paymentId];
+        if (_guarantor == p.beneficiary) {
+            revert PaymentErrors.InvalidGuarantor();
+        }
+        if (p.disputed || p.payed >= p.amount) {
+            revert PaymentErrors.PaymentAlreadySettled();
+        }
+        if (p.approved) {
+            revert PaymentErrors.AlreadyApproved(_paymentId);
+        }
+        if (p.paidWithPaymentId != 0) {
+            revert PaymentErrors.PaymentAlreadyLinked(_paymentId);
+        }
+        if (block.timestamp >= p.dueTime) {
+            revert PaymentErrors.NotInTime();
+        }
+        if (p.guarantor != address(0)) {
+            revert PaymentErrors.GuarantorAlreadyAssigned(_paymentId);
+        }
+        designatedGuarantor[_paymentId] = _guarantor;
+        emit GuarantorDesignated(_paymentId, p.debtor, _guarantor);
     }
 
     /*
@@ -688,6 +759,7 @@ contract DelayPayment {
             - the payment must still be before its dueTime
             - the payment must not already have a guarantor
             - the guarantor cannot be the beneficiary
+            - if the debtor designated a guarantor, only that account can call it
             - msg.value must be greater than 0
     */
     function addGuarantor(uint256 _paymentId) external payable paymentExists(_paymentId) notClaimed(_paymentId) {
@@ -710,6 +782,10 @@ contract DelayPayment {
         }
         if (msg.sender == p.beneficiary) {
             revert PaymentErrors.InvalidGuarantor();
+        }
+        address designated = designatedGuarantor[_paymentId];
+        if (designated != address(0) && designated != msg.sender) {
+            revert PaymentErrors.NotDesignatedGuarantor(msg.sender, _paymentId);
         }
         if (msg.value == 0) {
             revert PaymentErrors.ZeroGuaranteeAmount();

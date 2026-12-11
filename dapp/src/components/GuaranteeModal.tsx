@@ -66,7 +66,7 @@ export const GuaranteeModal: React.FC<GuaranteeModalProps> = ({ payment, onClose
             Si el cliente no paga a tiempo y hay una entrega, el proveedor puede quedarse con tu depósito.
           </li>
           <li>
-            Si el cliente paga por completo o cubre la deuda con otro cobro, recuperas tu depósito desde «Mis garantías».
+            Si el cliente deposita el total, o cuando el pago se cobra, recuperas tu depósito desde «Mis garantías».
           </li>
         </ul>
 

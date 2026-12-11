@@ -783,4 +783,131 @@ contract DelayedPaymentTest is Test {
         vm.expectRevert(PaymentErrors.NotInTime.selector);
         paymentContract.addGuarantor{value: 0.1 ether}(paymentId);
     }
+
+    // =========================================================================
+    // Garante designado por el deudor
+    // =========================================================================
+
+    event GuarantorDesignated(uint256 indexed paymentId, address indexed debtor, address indexed guarantor);
+
+    function test_CreatePaymentWithGuarantorStoresDesignation() public {
+        vm.expectEmit(false, true, true, false);
+        emit GuarantorDesignated(0, client, guarantor);
+        vm.prank(client);
+        uint256 paymentId = paymentContract.createPaymentWithGuarantor(
+            block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID, guarantor
+        );
+        assertEq(paymentContract.designatedGuarantor(paymentId), guarantor);
+
+        // Solo el designado puede depositar la garantia
+        vm.prank(thirdParty);
+        vm.expectRevert(abi.encodeWithSelector(PaymentErrors.NotDesignatedGuarantor.selector, thirdParty, paymentId));
+        paymentContract.addGuarantor{value: 0.5 ether}(paymentId);
+
+        vm.prank(guarantor);
+        paymentContract.addGuarantor{value: 0.5 ether}(paymentId);
+        (,,,,,,,,,,,,, address g, uint256 gAmount) = paymentContract.payments(paymentId);
+        assertEq(g, guarantor);
+        assertEq(gAmount, 0.5 ether);
+    }
+
+    function test_CreatePaymentWithGuarantorRevertsOnInvalidGuarantor() public {
+        vm.startPrank(client);
+        vm.expectRevert(PaymentErrors.InvalidGuarantor.selector);
+        paymentContract.createPaymentWithGuarantor(block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID, address(0));
+        vm.expectRevert(PaymentErrors.InvalidGuarantor.selector);
+        paymentContract.createPaymentWithGuarantor(block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID, provider);
+        vm.expectRevert(PaymentErrors.NotInTime.selector);
+        paymentContract.createPaymentWithGuarantor(block.timestamp, 1 ether, provider, AGREEMENT_CID, guarantor);
+        vm.stopPrank();
+    }
+
+    function test_DebtorCanBeOwnDesignatedGuarantor() public {
+        vm.startPrank(client);
+        uint256 paymentId = paymentContract.createPaymentWithGuarantor(
+            block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID, client
+        );
+        paymentContract.addGuarantor{value: 0.2 ether}(paymentId);
+        vm.stopPrank();
+        (,,,,,,,,,,,,, address g,) = paymentContract.payments(paymentId);
+        assertEq(g, client);
+    }
+
+    function test_DesignateGuarantorChangeAndCancel() public {
+        vm.prank(client);
+        uint256 paymentId = paymentContract.createPayment(block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID);
+
+        // Solo el deudor puede designar
+        vm.prank(thirdParty);
+        vm.expectRevert(abi.encodeWithSelector(PaymentErrors.NotYourDebt.selector, thirdParty, paymentId));
+        paymentContract.designateGuarantor(paymentId, guarantor);
+
+        vm.prank(client);
+        paymentContract.designateGuarantor(paymentId, thirdParty);
+        vm.prank(client);
+        paymentContract.designateGuarantor(paymentId, guarantor);
+        assertEq(paymentContract.designatedGuarantor(paymentId), guarantor);
+
+        vm.prank(thirdParty);
+        vm.expectRevert(abi.encodeWithSelector(PaymentErrors.NotDesignatedGuarantor.selector, thirdParty, paymentId));
+        paymentContract.addGuarantor{value: 0.1 ether}(paymentId);
+
+        // Cancelar la designacion vuelve a abrir el pago a cualquier garante
+        vm.prank(client);
+        paymentContract.designateGuarantor(paymentId, address(0));
+        assertEq(paymentContract.designatedGuarantor(paymentId), address(0));
+        vm.prank(thirdParty);
+        paymentContract.addGuarantor{value: 0.1 ether}(paymentId);
+    }
+
+    function test_DesignateGuarantorGuards() public {
+        vm.prank(client);
+        uint256 paymentId = paymentContract.createPayment(block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID);
+
+        // El beneficiario no puede ser garante
+        vm.prank(client);
+        vm.expectRevert(PaymentErrors.InvalidGuarantor.selector);
+        paymentContract.designateGuarantor(paymentId, provider);
+
+        // Con garante ya depositado no se puede cambiar la designacion
+        vm.prank(guarantor);
+        paymentContract.addGuarantor{value: 0.1 ether}(paymentId);
+        vm.prank(client);
+        vm.expectRevert(abi.encodeWithSelector(PaymentErrors.GuarantorAlreadyAssigned.selector, paymentId));
+        paymentContract.designateGuarantor(paymentId, thirdParty);
+
+        // Pago completamente fondeado: ya no admite designacion
+        vm.prank(client);
+        uint256 paidId = paymentContract.createPayment(block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID);
+        vm.prank(client);
+        paymentContract.pay{value: 1 ether}(paidId);
+        vm.prank(client);
+        vm.expectRevert(PaymentErrors.PaymentAlreadySettled.selector);
+        paymentContract.designateGuarantor(paidId, guarantor);
+
+        // Vencido: ya no admite designacion
+        vm.prank(client);
+        uint256 lateId = paymentContract.createPayment(block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID);
+        vm.warp(block.timestamp + 2 hours);
+        vm.prank(client);
+        vm.expectRevert(PaymentErrors.NotInTime.selector);
+        paymentContract.designateGuarantor(lateId, guarantor);
+    }
+
+    function test_DesignatedGuaranteeExecutedOnDefault() public {
+        vm.prank(client);
+        uint256 paymentId = paymentContract.createPaymentWithGuarantor(
+            block.timestamp + 1 hours, 1 ether, provider, AGREEMENT_CID, guarantor
+        );
+        vm.prank(guarantor);
+        paymentContract.addGuarantor{value: 0.4 ether}(paymentId);
+        vm.prank(provider);
+        paymentContract.submitDeliverable(paymentId, DELIVERABLE_CID);
+
+        vm.warp(block.timestamp + 2 hours);
+        uint256 balBefore = provider.balance;
+        vm.prank(provider);
+        paymentContract.executeGuarantee(paymentId);
+        assertEq(provider.balance - balBefore, 0.4 ether);
+    }
 }

@@ -70,7 +70,9 @@ function describe(name: string, a: ethers.utils.Result): string {
     case 'NotGuarantor':
       return `Tu cuenta no es la garante del pago ${shortId(a[1])}.`;
     case 'GuaranteeNotRefundable':
-      return `La garantía del pago ${shortId(a[0])} aún no se puede retirar: la deuda sigue abierta.`;
+      return `La garantía del pago ${shortId(a[0])} aún no se puede retirar: el pago no está depositado por completo ni cobrado.`;
+    case 'NotDesignatedGuarantor':
+      return `El cliente designó a otra cuenta como garante del pago ${shortId(a[1])}.`;
     default:
       return name;
   }

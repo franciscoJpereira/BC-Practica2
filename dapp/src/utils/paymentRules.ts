@@ -1,5 +1,5 @@
 import { ethers } from 'ethers';
-import { IpfsLogEntry, PaymentRecord } from '../types/payment';
+import { PaymentRecord } from '../types/payment';
 
 /**
  * Reglas de negocio del contrato DelayPayment (rama tutelado) replicadas en el frontend
@@ -138,10 +138,13 @@ export const claimProblem = (
   return null;
 };
 
-/** slashPayer(): solo el beneficiario (isBeneficiary), vencido estrictamente, impago, con entregable. */
-export const canSlash = (p: PaymentRecord, _idx: PaymentIndex, acct: string, now = nowSec()) =>
+/**
+ * slashPayer(): vencido estrictamente, impago, con entregable. Lo llama el beneficiario o, si el pago
+ * respalda otra deuda (paysPaymentId), el beneficiario de esa deuda (isLinkedBeneficiary).
+ */
+export const canSlash = (p: PaymentRecord, idx: PaymentIndex, acct: string, now = nowSec()) =>
   !p.claimed &&
-  isBeneficiary(p, acct) &&
+  (isPledgedReceivable(p) ? same(idx.get(p.paysPaymentId)?.beneficiary, acct) : isBeneficiary(p, acct)) &&
   !isLinkedDebt(p) &&
   !p.wasSlashed &&
   !isFullyPaid(p) &&
@@ -170,14 +173,13 @@ export const guarantorProblem = (p: PaymentRecord, acct: string, now = nowSec())
   if (now >= p.dueTime) return 'El pago ya venció.';
   if (hasGuarantor(p)) return 'El pago ya tiene garante.';
   if (isBeneficiary(p, acct)) return 'El beneficiario no puede ser garante.';
+  if (p.designatedGuarantor && !same(p.designatedGuarantor, acct)) return 'El cliente designó a otra cuenta como garante.';
   return null;
 };
 
-/** withdrawGuarantee(): garante con fondos y deuda resuelta (penalizada, pagada o cubierta). */
+/** withdrawGuarantee(): garante con fondos y pago depositado por completo o ya cobrado. */
 export const canWithdrawGuarantee = (p: PaymentRecord, acct: string) =>
-  isGuarantorOf(p, acct) &&
-  guaranteeLocked(p) &&
-  (p.wasSlashed || isFullyPaid(p) || isLinkedDebt(p));
+  isGuarantorOf(p, acct) && guaranteeLocked(p) && (p.claimed || isFullyPaid(p));
 
 export type PaymentStatus =
   | 'claimed'
@@ -226,28 +228,8 @@ export const formatShortId = (id: string): string => {
 export const shortAddress = (a: string) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—');
 
 // ---------------------------------------------------------------------------
-// Garante designado (acuerdo off-chain registrado en el log IPFS)
+// Garante designado por el deudor (designatedGuarantor en el contrato)
 // ---------------------------------------------------------------------------
-
-/**
- * Garante designado de cada pago según el log IPFS: la entrada GUARANTOR_DESIGNATED
- * más reciente firmada por el deudor de ese pago. Las designaciones de otras cuentas se ignoran.
- */
-export const designationsFromLog = (
-  entries: IpfsLogEntry[],
-  payments: PaymentRecord[]
-): Map<string, string> => {
-  const debtorOf = new Map(payments.map((p) => [p.id, p.debtor]));
-  const latest = new Map<string, IpfsLogEntry>();
-  for (const e of entries) {
-    if (e.type !== 'GUARANTOR_DESIGNATED' || !e.designatedGuarantor) continue;
-    if (!ethers.utils.isAddress(e.designatedGuarantor)) continue;
-    if (!same(e.author, debtorOf.get(e.paymentId))) continue;
-    const prev = latest.get(e.paymentId);
-    if (!prev || e.timestamp > prev.timestamp) latest.set(e.paymentId, e);
-  }
-  return new Map(Array.from(latest, ([id, e]) => [id, ethers.utils.getAddress(e.designatedGuarantor!)]));
-};
 
 /** El deudor designó un garante que todavía no depositó (y nadie más ocupó el lugar). */
 export const designationPending = (p: PaymentRecord) => !!p.designatedGuarantor && !hasGuarantor(p);
@@ -256,7 +238,7 @@ export const designationPending = (p: PaymentRecord) => !!p.designatedGuarantor 
 export const isInvitedGuarantor = (p: PaymentRecord, acct: string) =>
   designationPending(p) && same(p.designatedGuarantor, acct) && !guarantorProblem(p, acct);
 
-/** El lugar de garante está reservado para otra cuenta (el contrato no lo impide, la dApp sí). */
+/** El lugar de garante está reservado para otra cuenta (el contrato lo exige en addGuarantor). */
 export const reservedForOther = (p: PaymentRecord, acct: string) =>
   designationPending(p) && !same(p.designatedGuarantor, acct);
 

@@ -183,6 +183,19 @@ contract DelayPayment {
         _;
     }
 
+    modifier isLinkedBeneficiary(address _ben, uint256 _paymentId) {
+        if (payments[_paymentId].debtor == address(0)) {
+            revert PaymentErrors.PaymentNotFound(_paymentId);
+        }
+        if (payments[_paymentId].beneficiary != _ben && payments[_paymentId].paysPaymentId == 0 ) {
+            revert PaymentErrors.NotBeneficiary(_ben,_paymentId);
+        }
+        if (payments[_paymentId].paysPaymentId != 0 && payments[payments[_paymentId].paysPaymentId].beneficiary != _ben) {
+            revert PaymentErrors.NotBeneficiary(_ben,_paymentId);
+        }
+        _;
+    }
+
     /*
         @dev creates a payment and emits a NewPayment event
         The Payment is initialized with the given agreementCID, no deliverableCID,
@@ -462,7 +475,7 @@ contract DelayPayment {
     */
     function slashPayer(uint256 _paymentId)
         public
-        isBeneficiary(msg.sender, _paymentId)
+        isLinkedBeneficiary(msg.sender, _paymentId)
         notClaimed(_paymentId)
     {
         Payment storage _payment = payments[_paymentId];
@@ -767,7 +780,7 @@ contract DelayPayment {
         if (guarantee == 0) {
             revert PaymentErrors.ZeroGuaranteeAmount();
         }
-        if (!payment.wasSlashed && payment.payed < payment.amount && payment.paidWithPaymentId == 0) {
+        if (!payment.claimed && payment.payed < payment.amount) {
             revert PaymentErrors.GuaranteeNotRefundable(_paymentId);
         }
 

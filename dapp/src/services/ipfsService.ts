@@ -1,8 +1,23 @@
 import { create } from 'kubo-rpc-client';
 import { IpfsUploadResult } from '../types/payment';
 
-export const KUBO_RPC_URL = 'http://127.0.0.1:5001';
-export const IPFS_GATEWAY_BASE = 'http://127.0.0.1:8080/ipfs';
+/**
+ * Dirección de la API de Kubo.
+ * - En desarrollo (npm run dev) se usa el proxy de Vite en /kubo: el navegador habla con
+ *   el mismo servidor de la app y no hace falta configurar CORS en Kubo.
+ * - Se puede fijar otra con VITE_KUBO_RPC_URL en un .env.local.
+ */
+export const KUBO_RPC_URL: string =
+  import.meta.env.VITE_KUBO_RPC_URL ||
+  (import.meta.env.DEV && typeof window !== 'undefined' ? `${window.location.origin}/kubo` : 'http://127.0.0.1:5001');
+export const IPFS_GATEWAY_BASE: string = import.meta.env.VITE_IPFS_GATEWAY_URL || 'http://127.0.0.1:8080/ipfs';
+
+/**
+ * Crea un cliente Kubo RPC apuntando al nodo local de IPFS (127.0.0.1:5001)
+ */
+export function getKuboClient() {
+  return create({ url: `${KUBO_RPC_URL}/api/v0` });
+}
 
 /**
  * Construye la URL hacia el Gateway HTTP local de Kubo
@@ -43,7 +58,7 @@ export async function checkKuboStatus(): Promise<{
  */
 export async function uploadFileToIPFS(file: File): Promise<IpfsUploadResult> {
   try {
-    const client = create({ url: `${KUBO_RPC_URL}/api/v0` });
+    const client = getKuboClient();
     const arrayBuffer = await file.arrayBuffer();
     const uint8Array = new Uint8Array(arrayBuffer);
 
@@ -73,24 +88,11 @@ export async function uploadFileToIPFS(file: File): Promise<IpfsUploadResult> {
       timestamp: Date.now(),
     };
   } catch (rpcError) {
-    console.warn(
-      'No se pudo alcanzar Kubo RPC en 127.0.0.1:5001 (CORS o daemon apagado). Generando CID determinista de respaldo para pruebas:',
-      rpcError
+    // Sin respaldo: un CID inventado quedaría grabado en el contrato y nunca se podría abrir.
+    console.warn('No se pudo subir el archivo a Kubo:', rpcError);
+    const detail = rpcError instanceof Error ? rpcError.message : String(rpcError);
+    throw new Error(
+      `No se pudo conectar con IPFS en ${KUBO_RPC_URL}. Comprueba que Kubo está en marcha (http://127.0.0.1:5001/webui) y vuelve a subir el archivo. Detalle: ${detail}`
     );
-
-    // Respaldo determinista basado en SHA-256 del contenido del archivo para que el usuario pueda probar el flujo si Kubo no está activo
-    const buffer = await file.arrayBuffer();
-    const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    const hexHash = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-    const fallbackCid = `Qm${hexHash.slice(0, 44)}`;
-
-    return {
-      cid: fallbackCid,
-      size: file.size,
-      name: file.name,
-      gatewayUrl: getIpfsGatewayUrl(fallbackCid),
-      timestamp: Date.now(),
-    };
   }
 }

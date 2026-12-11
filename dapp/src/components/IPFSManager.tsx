@@ -13,7 +13,7 @@ interface IPFSManagerProps {
 
 export const IPFSManager: React.FC<IPFSManagerProps> = ({
   label,
-  helperText = 'Sube el documento al nodo Kubo local (http://127.0.0.1:5001) para anclar su CID inmutable.',
+  helperText = 'El documento queda guardado en IPFS.',
   currentCid,
   onCidGenerated,
   accentColor = 'emerald',
@@ -25,6 +25,8 @@ export const IPFSManager: React.FC<IPFSManagerProps> = ({
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Sin vaciarlo, el navegador no avisa al volver a elegir el mismo archivo
+    e.target.value = '';
     if (!file) return;
 
     setUploading(true);
@@ -49,64 +51,59 @@ export const IPFSManager: React.FC<IPFSManagerProps> = ({
 
   const borderAccent =
     accentColor === 'emerald'
-      ? 'hover:border-emerald-500/50 focus-within:border-emerald-500'
-      : 'hover:border-sky-500/50 focus-within:border-sky-500';
+      ? 'hover:border-indigo-400 focus-within:border-indigo-500'
+      : 'hover:border-emerald-500 focus-within:border-emerald-500';
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
-        <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-          {label}
-        </label>
-        <span className="font-mono text-[11px] text-slate-400">API: 127.0.0.1:5001</span>
-      </div>
+      <div className="field-label">{label}</div>
 
       {/* Selector de archivo hacia IPFS Kubo */}
       <div
-        className={`relative rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-3.5 transition ${borderAccent}`}
+        className={`relative rounded-2xl border-2 border-dashed p-4 transition-colors ${
+          currentCid ? 'border-emerald-400 bg-emerald-50' : 'border-slate-300 bg-white'
+        } ${borderAccent}`}
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                accentColor === 'emerald'
-                  ? 'bg-emerald-500/10 text-emerald-400'
-                  : 'bg-sky-500/10 text-sky-400'
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                currentCid ? 'bg-emerald-600 text-white' : accentColor === 'emerald' ? 'bg-indigo-100 text-indigo-600' : 'bg-emerald-100 text-emerald-700'
               }`}
             >
               {uploading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-5 w-5 animate-spin" />
               ) : currentCid ? (
-                <FileCheck2 className="h-4 w-4" />
+                <FileCheck2 className="h-5 w-5" />
               ) : (
-                <UploadCloud className="h-4 w-4" />
+                <UploadCloud className="h-5 w-5" />
               )}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-slate-200">
+              <p className="text-sm font-bold text-slate-900">
                 {uploading
-                  ? 'Fragmentando y anclando bloques en IPFS Kubo...'
-                  : uploadMeta
+                  ? 'Guardando el archivo en IPFS...'
+                  : uploadMeta && currentCid
                   ? `${uploadMeta.name} (${(uploadMeta.size / 1024).toFixed(1)} KB)`
-                  : 'Seleccionar archivo (PDF, JSON, ZIP, Markdown)'}
+                  : 'PDF, Markdown, ZIP o JSON'}
               </p>
-              <p className="text-[11px] text-slate-400">{helperText}</p>
+              <p className="text-xs text-slate-600">{helperText}</p>
             </div>
           </div>
 
           <label
-            className={`inline-flex cursor-pointer items-center justify-center rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+            className={`btn shrink-0 cursor-pointer focus-within:ring-4 focus-within:ring-mango-400 ${
               accentColor === 'emerald'
-                ? 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/30'
-                : 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 border border-sky-500/30'
+                ? 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200'
+                : 'bg-emerald-200 text-emerald-900 hover:bg-emerald-300'
             }`}
           >
-            <span>{uploading ? 'Subiendo...' : 'Subir a IPFS'}</span>
+            <span>{uploading ? 'Subiendo...' : 'Elegir archivo'}</span>
             <input
               type="file"
               onChange={handleFileChange}
               disabled={uploading}
-              className="hidden"
+              className="sr-only"
             />
           </label>
         </div>
@@ -117,19 +114,20 @@ export const IPFSManager: React.FC<IPFSManagerProps> = ({
             type="text"
             value={currentCid}
             onChange={(e) => onCidGenerated(e.target.value)}
-            placeholder="CID de IPFS (ej. QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco)"
-            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-slate-600 focus:outline-none"
+            placeholder="O pega el CID de un archivo que ya esté en IPFS"
+            aria-label="CID de IPFS"
+            className="field !py-2 font-mono !text-xs placeholder:font-sans"
           />
           {currentCid && (
             <>
               <button
                 type="button"
                 onClick={handleCopyCid}
-                className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+                className="rounded-xl border border-slate-300 bg-white p-2.5 text-slate-700 hover:bg-slate-100"
                 title="Copiar CID"
               >
                 {copied ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
@@ -138,17 +136,17 @@ export const IPFSManager: React.FC<IPFSManagerProps> = ({
                 href={getIpfsGatewayUrl(currentCid)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-emerald-400 hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-slate-100"
                 title="Abrir en Gateway Local http://127.0.0.1:8080/ipfs/"
               >
-                <span>Gateway</span>
+                <span>Abrir</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             </>
           )}
         </div>
 
-        {errorMsg && <p className="mt-1.5 text-xs text-rose-400">{errorMsg}</p>}
+        {errorMsg && <p className="mt-1.5 text-sm text-coral-600">{errorMsg}</p>}
       </div>
     </div>
   );

@@ -1,83 +1,120 @@
 import React, { useState } from 'react';
+import { ethers } from 'ethers';
 import {
   PlusCircle,
   ExternalLink,
   Scissors,
   CheckCircle2,
-  Clock,
-  Hexagon,
-  FileCheck,
   Filter,
-  ShieldAlert,
   Wallet,
+  Gavel,
+  Undo2,
+  Link2,
+  Info,
+  Flame,
+  ShieldCheck,
 } from 'lucide-react';
-import { ethers } from 'ethers';
 import { PaymentRecord } from '../types/payment';
 import { IPFSManager } from './IPFSManager';
 import { getIpfsGatewayUrl } from '../services/ipfsService';
+import {
+  PaymentIndex,
+  canApprove,
+  canDispute,
+  canFund,
+  canSplitApprove,
+  canUndispute,
+  crossPayProblem,
+  isBeneficiary,
+  isDebtor,
+  isFullyPaid,
+  isLinkedDebt,
+  shortAddress,
+} from '../utils/paymentRules';
+import { ActionButton, PaymentRelations, StatusBadge } from './PaymentBadges';
+import { RoleHeader, EmptyState } from './ui/RoleHeader';
+import { PaymentJourney } from './ui/PaymentJourney';
+import { PaymentTicket } from './ui/PaymentTicket';
+import emptyImg from '../assets/img/caja-vacia.webp';
 
 interface ClientDashboardProps {
   account: string;
   payments: PaymentRecord[];
+  index: PaymentIndex;
+  slashedCount: number;
   onCreatePayment: (params: {
     dueTime: number;
     amountEth: string;
     beneficiary: string;
     agreementCID: string;
     fundImmediately?: boolean;
-  }) => Promise<void>;
+    designatedGuarantor?: string;
+  }) => Promise<unknown>;
+  onApprove: (paymentId: string) => Promise<unknown>;
+  onUndispute: (paymentId: string) => Promise<unknown>;
   onOpenFundModal: (payment: PaymentRecord) => void;
   onOpenSplitModal: (payment: PaymentRecord) => void;
-  onOpenNftModal: (payment: PaymentRecord) => void;
-  onSelectPaymentForOrbit: (paymentId: string) => void;
+  onOpenDisputeModal: (payment: PaymentRecord) => void;
+  onOpenCrossPayModal: (payment: PaymentRecord) => void;
+  onOpenDetail: (payment: PaymentRecord) => void;
+  onSelectPaymentForLog: (paymentId: string) => void;
 }
 
 export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   account,
   payments,
+  index,
+  slashedCount,
   onCreatePayment,
+  onApprove,
+  onUndispute,
   onOpenFundModal,
   onOpenSplitModal,
-  onOpenNftModal,
-  onSelectPaymentForOrbit,
+  onOpenDisputeModal,
+  onOpenCrossPayModal,
+  onOpenDetail,
+  onSelectPaymentForLog,
 }) => {
-  const [beneficiary, setBeneficiary] = useState<string>(
-    '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
-  );
-  const [amountEth, setAmountEth] = useState<string>('1.25');
+  const [beneficiary, setBeneficiary] = useState<string>('');
+  const [amountEth, setAmountEth] = useState<string>('0.01');
   const [dueDays, setDueDays] = useState<string>('7');
   const [customDateTime, setCustomDateTime] = useState<string>('');
   const [agreementCID, setAgreementCID] = useState<string>('');
   const [fundImmediately, setFundImmediately] = useState<boolean>(true);
-  const [onlyMyDebts, setOnlyMyDebts] = useState<boolean>(false);
+  const [withGuarantor, setWithGuarantor] = useState<boolean>(false);
+  const [guarantorInput, setGuarantorInput] = useState<string>('');
+  const [onlyMyDebts, setOnlyMyDebts] = useState<boolean>(true);
   const [creating, setCreating] = useState<boolean>(false);
 
-  const visiblePayments = payments.filter((p) => {
-    if (!onlyMyDebts || !account) return true;
-    return p.debtor.toLowerCase() === account.toLowerCase();
-  });
+  const visiblePayments = payments.filter((p) => !onlyMyDebts || !account || isDebtor(p, account));
+  const myOpenDebts = payments.filter((p) => account && isDebtor(p, account) && !p.claimed);
 
-  const activeEscrowTotal = visiblePayments
-    .filter((p) => !p.claimed)
-    .reduce((acc, item) => acc + (parseFloat(item.payedEth) || 0), 0);
+  const escrowTotal = myOpenDebts.reduce((acc, p) => acc + (parseFloat(p.payedEth) || 0), 0);
+  const pendingReviews = myOpenDebts.filter((p) => canApprove(p, account)).length;
+  const hasReceivables = payments.some((p) => account && isBeneficiary(p, account) && !p.claimed);
 
-  const pendingDeliverableReviews = visiblePayments.filter(
-    (p) => !p.claimed && !p.approved && Boolean(p.deliverableCID)
-  ).length;
-
-  const approvedCount = visiblePayments.filter((p) => p.approved && !p.claimed).length;
+  const same = (a: string, b: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+  const guarantorTrim = guarantorInput.trim();
+  const guarantorError = !withGuarantor
+    ? null
+    : !guarantorTrim
+    ? 'Indica la dirección del garante.'
+    : !ethers.utils.isAddress(guarantorTrim)
+    ? 'Dirección no válida.'
+    : same(guarantorTrim, beneficiary)
+    ? 'El beneficiario no puede ser garante (el contrato lo rechaza).'
+    : null;
+  const guarantorIsMe = withGuarantor && same(guarantorTrim, account);
+  // Con el pago depositado completo, addGuarantor revierte (PaymentAlreadySettled).
+  const effectiveFund = fundImmediately && !withGuarantor;
 
   const handleSubmitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!beneficiary.trim() || !amountEth || !agreementCID.trim()) return;
+    if (!beneficiary.trim() || !amountEth || !agreementCID.trim() || guarantorError) return;
 
-    let dueTimestamp: number;
-    if (customDateTime) {
-      dueTimestamp = Math.floor(new Date(customDateTime).getTime() / 1000);
-    } else {
-      const days = Math.max(1, parseInt(dueDays, 10) || 7);
-      dueTimestamp = Math.floor(Date.now() / 1000) + days * 86400;
-    }
+    const dueTimestamp = customDateTime
+      ? Math.floor(new Date(customDateTime).getTime() / 1000)
+      : Math.floor(Date.now() / 1000) + Math.max(1, parseInt(dueDays, 10) || 7) * 86400;
 
     setCreating(true);
     try {
@@ -86,9 +123,14 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
         amountEth,
         beneficiary: beneficiary.trim(),
         agreementCID: agreementCID.trim(),
-        fundImmediately,
+        fundImmediately: effectiveFund,
+        designatedGuarantor: withGuarantor ? guarantorTrim : undefined,
       });
       setAgreementCID('');
+      setGuarantorInput('');
+      setWithGuarantor(false);
+    } catch {
+      // el error ya se muestra en el banner global
     } finally {
       setCreating(false);
     }
@@ -96,366 +138,400 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* KPIs Financieros del Cliente (Debtor) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-slate-800/90 bg-slate-900/70 p-4">
-          <span className="text-xs font-medium text-slate-400">
-            Total Fondeado en Escrow
-          </span>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-bold text-white">
-              {activeEscrowTotal.toFixed(2)} ETH
-            </span>
-            <span className="text-xs text-emerald-400">Depositado vía pay()</span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800/90 bg-slate-900/70 p-4">
-          <span className="text-xs font-medium text-slate-400">
-            Entregables Listos para Revisión
-          </span>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-bold text-amber-400">
-              {pendingDeliverableReviews}
-            </span>
-            <span className="text-xs text-slate-400">Con deliverableCID en IPFS</span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800/90 bg-slate-900/70 p-4">
-          <span className="text-xs font-medium text-slate-400">
-            Hitos Aprobados / Divididos
-          </span>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-bold text-emerald-400">
-              {approvedCount}
-            </span>
-            <span className="text-xs text-slate-400">Listos para Claim</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Formulario de Creación de Pago en Escrow (createPayment + pay) */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 shadow-lg">
-        <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3.5">
+      {slashedCount > 0 && (
+        <div className="flex items-start gap-3 rounded-2xl bg-coral-100 p-5 text-sm text-slate-900">
+          <Flame className="mt-0.5 h-5 w-5 shrink-0 text-coral-600" />
           <div>
-            <h2 className="flex items-center gap-2 text-base font-bold text-white">
-              <PlusCircle className="h-4 w-4 text-emerald-400" />
-              <span>Crear Pago Asegurado en Escrow (createPayment)</span>
-            </h2>
-            <p className="text-xs text-slate-400">
-              Acuña un token ERC-721 vinculando el acuerdo de servicio en IPFS Kubo (`agreementCID`).
-            </p>
+            <div className="font-bold">Tu cuenta tiene {slashedCount} pago(s) penalizado(s).</div>
+            <div className="mt-0.5">
+              No puedes crear pagos nuevos hasta depositar por completo las deudas penalizadas (pagando, aprobando o disputando). Si la cubres con un cruce, la penalización se levanta cuando se cobre.
+            </div>
           </div>
-          <span className="hidden rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300 sm:inline-block">
-            Rol: Debtor (Cliente)
-          </span>
+        </div>
+      )}
+
+      <RoleHeader
+        role="client"
+        title="Encarga con tranquilidad"
+        text="Deposita el pago, revisa la entrega y apruébala cuando esté como acordaron."
+        stats={[
+          { label: 'Depositado en el contrato', value: escrowTotal, decimals: 4, unit: 'ETH' },
+          { label: 'Entregas por revisar', value: pendingReviews },
+          { label: 'Pagos abiertos', value: myOpenDebts.length },
+        ]}
+      />
+
+      {/* createPayment (+ pay opcional) */}
+      <div className="panel p-5 sm:p-7">
+        <div className="mb-6">
+          <h2 className="text-2xl font-extrabold">Crear un pago</h2>
+          <p className="text-sm text-slate-600">Indica a quién pagas, cuánto y hasta cuándo. Adjunta el acuerdo y listo.</p>
         </div>
 
-        <form onSubmit={handleSubmitCreate} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div className="md:col-span-1">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Dirección Proveedor (_beneficiary)
+        <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <form onSubmit={handleSubmitCreate} className="min-w-0 space-y-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,.6fr)_minmax(0,1fr)]">
+            <div className="sm:col-span-2">
+              <label htmlFor="cp-beneficiary" className="field-label">
+                Dirección del proveedor
               </label>
               <input
+                id="cp-beneficiary"
                 type="text"
                 required
                 value={beneficiary}
                 onChange={(e) => setBeneficiary(e.target.value)}
                 placeholder="0x..."
-                className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none"
+                className="field font-mono"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Importe Comprometido (_amount ETH)
+              <label htmlFor="cp-amount" className="field-label">
+                Importe en ETH
               </label>
               <input
+                id="cp-amount"
                 type="number"
-                step="0.001"
-                min="0.001"
+                step="any"
+                min="0"
                 required
                 value={amountEth}
                 onChange={(e) => setAmountEth(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none"
+                className="field font-bold"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Vencimiento (_dueTime)
+              <label htmlFor="cp-due" className="field-label">
+                Vencimiento
               </label>
-              <div className="mt-1.5 flex gap-2">
+              <div className="flex gap-2">
                 <select
+                  id="cp-due"
                   value={dueDays}
                   onChange={(e) => {
                     setDueDays(e.target.value);
                     setCustomDateTime('');
                   }}
-                  className="w-28 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+                  className="field !w-32 shrink-0 !px-2.5"
                 >
-                  <option value="1">+24 Horas</option>
-                  <option value="3">+3 Días</option>
-                  <option value="7">+7 Días</option>
-                  <option value="14">+14 Días</option>
-                  <option value="30">+30 Días</option>
+                  <option value="1">+24 horas</option>
+                  <option value="3">+3 días</option>
+                  <option value="7">+7 días</option>
+                  <option value="14">+14 días</option>
+                  <option value="30">+30 días</option>
                 </select>
                 <input
                   type="datetime-local"
+                  aria-label="Fecha de vencimiento personalizada"
                   value={customDateTime}
                   onChange={(e) => setCustomDateTime(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-300 focus:border-emerald-500 focus:outline-none"
+                  className="field min-w-0 !px-2.5"
                 />
               </div>
             </div>
           </div>
 
           <IPFSManager
-            label="Términos del Servicio / Acuerdo en IPFS (_agreementCID)"
-            helperText="Sube el contrato PDF/Markdown a Kubo (127.0.0.1:5001) para obtener el agreementCID."
+            label="Acuerdo de servicio"
+            helperText="El documento queda guardado en IPFS y vinculado a este pago."
             currentCid={agreementCID}
             onCidGenerated={(cid) => setAgreementCID(cid)}
             accentColor="emerald"
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+          {/* Garante designado (opcional) */}
+          <div
+            className={`rounded-2xl p-4 transition-colors ${
+              withGuarantor ? 'bg-mango-100' : 'bg-slate-100'
+            }`}
+          >
+            <label className="flex cursor-pointer items-start gap-2.5">
               <input
                 type="checkbox"
-                checked={fundImmediately}
-                onChange={(e) => setFundImmediately(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+                checked={withGuarantor}
+                onChange={(e) => setWithGuarantor(e.target.checked)}
+                className="mt-0.5 h-5 w-5 shrink-0"
               />
               <span>
-                Fondear inmediatamente al crear ejecutando{' '}
-                <code className="font-mono text-emerald-400">pay(paymentId)</code>
+                <span className="flex items-center gap-1.5 text-sm font-bold">
+                  <ShieldCheck className="h-4 w-4 text-mango-600" />
+                  Añadir un garante (opcional)
+                </span>
+                <span className="mt-0.5 block text-sm text-slate-600">
+                  La cuenta que elijas recibe la invitación en su vista de Garante y respalda el pago depositando ETH
+                  antes del vencimiento.
+                </span>
               </span>
+            </label>
+
+            {withGuarantor && (
+              <div className="mt-3 animate-fade-in space-y-2 pl-7">
+                <input
+                  id="cp-guarantor"
+                  type="text"
+                  aria-label="Dirección del garante"
+                  aria-invalid={!!guarantorError}
+                  value={guarantorInput}
+                  onChange={(e) => setGuarantorInput(e.target.value)}
+                  placeholder="0x... dirección del garante"
+                  className={`field font-mono ${
+                    guarantorError && guarantorTrim ? '!border-coral-500' : ''
+                  }`}
+                />
+                {guarantorError && guarantorTrim && <p className="text-sm text-coral-600">{guarantorError}</p>}
+                {guarantorIsMe && (
+                  <p className="text-sm text-mango-800">
+                    Eres tú mismo: el contrato lo permite, pero no aporta el respaldo de un tercero.
+                  </p>
+                )}
+                <p className="text-xs text-slate-700">
+                  Solo esa cuenta podrá respaldar el pago. Se crea sin depositar para que el garante pueda entrar;
+                  podrás depositar después con «Depositar».
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label
+              className={`inline-flex items-center gap-2.5 text-sm text-slate-800 ${
+                withGuarantor ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+              }`}
+              title={withGuarantor ? 'Con garante designado el pago se crea sin depositar' : undefined}
+            >
+              <input
+                type="checkbox"
+                checked={effectiveFund}
+                disabled={withGuarantor}
+                onChange={(e) => setFundImmediately(e.target.checked)}
+                className="h-5 w-5 shrink-0"
+              />
+              <span>Depositar el importe completo al crear</span>
             </label>
 
             <button
               type="submit"
-              disabled={creating || !agreementCID.trim()}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-md transition hover:bg-emerald-400 disabled:opacity-50"
+              disabled={creating || !agreementCID.trim() || slashedCount > 0 || !!guarantorError}
+              title={slashedCount > 0 ? 'Cuenta penalizada: no puede crear pagos' : undefined}
+              className="btn btn-primary px-6 py-3 text-base"
             >
-              <PlusCircle className="h-4 w-4" />
+              <PlusCircle className="h-5 w-5" />
               <span>
                 {creating
-                  ? 'Procesando en Blockchain...'
-                  : fundImmediately
-                  ? `Crear y Fondear Escrow (${amountEth || '0'} ETH)`
-                  : `Crear Compromiso Diferido (${amountEth || '0'} ETH)`}
+                  ? 'Procesando...'
+                  : effectiveFund
+                  ? `Crear y depositar ${amountEth || '0'} ETH`
+                  : `Crear compromiso de ${amountEth || '0'} ETH`}
               </span>
             </button>
           </div>
         </form>
+
+        <PaymentTicket
+          amountEth={amountEth}
+          beneficiary={beneficiary.trim()}
+          dueDate={customDateTime ? new Date(customDateTime) : new Date(Date.now() + Math.max(1, parseInt(dueDays, 10) || 7) * 86400000)}
+          hasAgreement={!!agreementCID.trim()}
+          guarantor={withGuarantor ? guarantorTrim : ''}
+          willFund={effectiveFund}
+        />
+        </div>
       </div>
 
-      {/* Panel de Control de Pagos Creados y Revisión de Entregables */}
+      {/* Mis deudas */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-200">
-              Panel de Control de Pagos y Auditoría de Entregables
-            </h3>
-            <p className="text-xs text-slate-400">
-              Fondea pagos diferidos con <code className="font-mono text-emerald-400">pay()</code>, revisa el{' '}
-              <code className="font-mono text-sky-400">deliverableCID</code> en el Gateway local y ejecuta{' '}
-              <code className="font-mono text-emerald-400">splitAndApproveMilestone</code>.
+            <h2 className="text-2xl font-extrabold">Mis pagos</h2>
+            <p className="text-sm text-slate-600">
+              Deposita fondos, revisa entregas y aprueba todo o una parte.
             </p>
           </div>
-
           <button
             type="button"
             onClick={() => setOnlyMyDebts(!onlyMyDebts)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-              onlyMyDebts
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold transition ${
+              onlyMyDebts ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-slate-700 hover:text-slate-900'
             }`}
           >
             <Filter className="h-3.5 w-3.5" />
-            <span>{onlyMyDebts ? 'Mostrando solo mis pagos' : 'Mostrando todos los pagos'}</span>
+            <span>{onlyMyDebts ? 'Solo los míos' : 'Todos los pagos'}</span>
           </button>
         </div>
 
         <div className="grid grid-cols-1 gap-4">
           {visiblePayments.map((payment) => {
-            const isMatured = payment.dueTime * 1000 <= Date.now();
-            const isFullyFunded = ethers.BigNumber.from(payment.payedWei).gte(
-              ethers.BigNumber.from(payment.amountWei)
-            );
+            const mine = isDebtor(payment, account);
+            const crossPayAvailable =
+              mine &&
+              !payment.claimed &&
+              !isLinkedDebt(payment) &&
+              !isFullyPaid(payment) &&
+              hasReceivables &&
+              payments.some((r) => !crossPayProblem(r, payment, account));
 
             return (
               <div
                 key={payment.id}
-                className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-5 transition hover:border-slate-700"
+                className="panel p-5 transition hover:border-indigo-300 sm:p-6"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/80 pb-3.5">
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onOpenNftModal(payment)}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
-                      title="Inspeccionar Token ERC-721 y tokenURI"
-                    >
-                      <Hexagon className="h-5 w-5" />
-                    </button>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-bold text-white">
-                          Pago {payment.shortId}
-                        </span>
-                        {payment.parentPaymentId && (
-                          <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
-                            Sub-pago de #{payment.parentPaymentId}
-                          </span>
-                        )}
-                        {payment.claimed ? (
-                          <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-400">
-                            Reclamado (Claimed)
-                          </span>
-                        ) : payment.approved ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
-                            <CheckCircle2 className="h-3 w-3" /> Hito Aprobado
-                          </span>
-                        ) : payment.deliverableCID ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                            <FileCheck className="h-3 w-3" /> Entregable Recibido (En Revisión)
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
-                            <Clock className="h-3 w-3" /> Esperando Entregable
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 font-mono text-xs text-slate-400">
-                        Beneficiario: <span className="text-slate-200">{payment.beneficiary}</span>
-                      </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetail(payment)}
+                        className="font-display text-xl font-extrabold hover:text-indigo-600"
+                        title="Ver todos los datos del pago"
+                      >
+                        Pago {payment.shortId}
+                      </button>
+                      <StatusBadge payment={payment} />
                     </div>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Para <span className="font-mono text-slate-900">{shortAddress(payment.beneficiary)}</span>
+                      {!mine && (
+                        <>
+                          {' '}de <span className="font-mono text-slate-900">{shortAddress(payment.debtor)}</span>
+                        </>
+                      )}
+                    </p>
                   </div>
-
-                  <div className="text-right">
-                    <div className="font-mono text-lg font-bold text-emerald-400">
-                      {payment.payedEth} / {payment.amountEth} ETH
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      Vence: {new Date(payment.dueTime * 1000).toLocaleDateString('es-ES')}{' '}
-                      {isMatured && <span className="text-amber-400">(Plazo cumplido)</span>}
+                  <div className="w-full sm:w-auto sm:text-right">
+                    <div className="font-display text-2xl font-extrabold leading-tight">{payment.amountEth} ETH</div>
+                    <div className="text-sm text-slate-600">{payment.payedEth} ETH depositados</div>
+                    <div className="text-sm text-slate-600">
+                      Vence el {new Date(payment.dueTime * 1000).toLocaleString('es-ES')}
                     </div>
                   </div>
                 </div>
 
-                {/* Tarjeta de Revisión de Acuerdos y Entregables en IPFS */}
-                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-400">
-                        Acuerdo Inicial (agreementCID):
-                      </span>
+                <PaymentJourney payment={payment} index={index} />
+
+                <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="rounded-2xl bg-slate-100 px-4 py-3">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-bold">Acuerdo</span>
                       <a
                         href={getIpfsGatewayUrl(payment.agreementCID)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-emerald-400 hover:underline"
+                        className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:underline"
                       >
-                        <span>Ver en Gateway :8080</span>
+                        <span>Abrir</span>
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     </div>
-                    <p className="mt-1 truncate font-mono text-xs text-slate-200">
-                      {payment.agreementCID}
-                    </p>
+                    <p className="mt-0.5 truncate font-mono text-xs text-slate-600">{payment.agreementCID}</p>
                   </div>
-
                   <div
-                    className={`rounded-xl border p-3 ${
-                      payment.deliverableCID
-                        ? 'border-sky-500/30 bg-sky-500/5'
-                        : 'border-slate-800/80 bg-slate-950/60'
+                    className={`rounded-2xl px-4 py-3 ${
+                      payment.deliverableCID ? 'bg-emerald-100' : 'bg-slate-100'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-300">
-                        Entregable del Proveedor (deliverableCID):
-                      </span>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-bold">Entrega del proveedor</span>
                       {payment.deliverableCID ? (
                         <a
                           href={getIpfsGatewayUrl(payment.deliverableCID)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold text-sky-400 hover:underline"
+                          className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-800 hover:underline"
                         >
-                          <span>Auditar en Gateway :8080</span>
+                          <span>Revisar</span>
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       ) : (
-                        <span className="text-[11px] text-slate-500">Sin envío aún</span>
+                        <span className="text-sm text-slate-600">Pendiente</span>
                       )}
                     </div>
-                    <p className="mt-1 truncate font-mono text-xs text-slate-200">
-                      {payment.deliverableCID || 'El proveedor aún no ha ejecutado submitDeliverable'}
+                    <p className={`mt-0.5 truncate text-xs text-slate-600 ${payment.deliverableCID ? 'font-mono' : ''}`}>
+                      {payment.deliverableCID || 'El proveedor aún no ha entregado'}
                     </p>
                   </div>
                 </div>
 
-                {/* Acciones del Cliente: Fondear (pay) + Aprobar Hito y Dividir + Ver Token ERC721 */}
+                <PaymentRelations payment={payment} index={index} />
+
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-1">
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenNftModal(payment)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-                    >
-                      <Hexagon className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>Ver Token ERC-721 &amp; URI</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onSelectPaymentForOrbit(payment.id)}
-                      className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-700"
-                    >
-                      Filtrar en OrbitDB Log
-                    </button>
+                    <ActionButton
+                      onClick={() => onOpenDetail(payment)}
+                      icon={<Info className="h-3.5 w-3.5 text-indigo-600" />}
+                      label="Detalle"
+                    />
+                    <ActionButton
+                      onClick={() => onSelectPaymentForLog(payment.id)}
+                      icon={<Filter className="h-3.5 w-3.5" />}
+                      label="Actividad"
+                    />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!payment.claimed && !isFullyFunded && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenFundModal(payment)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25"
-                      >
-                        <Wallet className="h-3.5 w-3.5" />
-                        <span>Fondear Pago (pay)</span>
-                      </button>
-                    )}
-
-                    {!payment.claimed && !payment.approved && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenSplitModal(payment)}
-                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 shadow-sm transition hover:bg-emerald-400"
-                      >
-                        <Scissors className="h-3.5 w-3.5" />
-                        <span>Aprobar Hito y Dividir (splitAndApproveMilestone)</span>
-                      </button>
-                    )}
-                  </div>
+                  {mine && !payment.claimed && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canFund(payment, account) && (
+                        <ActionButton
+                          tone="emerald"
+                          onClick={() => onOpenFundModal(payment)}
+                          icon={<Wallet className="h-3.5 w-3.5" />}
+                          label="Depositar"
+                        />
+                      )}
+                      {crossPayAvailable && (
+                        <ActionButton
+                          tone="violet"
+                          onClick={() => onOpenCrossPayModal(payment)}
+                          icon={<Link2 className="h-3.5 w-3.5" />}
+                          label="Saldar con un cobro"
+                        />
+                      )}
+                      {canDispute(payment, account) && (
+                        <ActionButton
+                          tone="rose"
+                          onClick={() => onOpenDisputeModal(payment)}
+                          icon={<Gavel className="h-3.5 w-3.5" />}
+                          label="Disputar"
+                        />
+                      )}
+                      {canUndispute(payment, account) && (
+                        <ActionButton
+                          tone="amber"
+                          onClick={() => onUndispute(payment.id).catch(() => undefined)}
+                          icon={<Undo2 className="h-3.5 w-3.5" />}
+                          label="Retirar disputa"
+                        />
+                      )}
+                      {canSplitApprove(payment, account) && (
+                        <ActionButton
+                          tone="emerald"
+                          onClick={() => onOpenSplitModal(payment)}
+                          icon={<Scissors className="h-3.5 w-3.5" />}
+                          label="Aprobar una parte"
+                        />
+                      )}
+                      {canApprove(payment, account) && (
+                        <ActionButton
+                          tone="primary"
+                          onClick={() => onApprove(payment.id).catch(() => undefined)}
+                          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                          label="Aprobar entrega"
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })}
 
           {visiblePayments.length === 0 && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-8 text-center">
-              <ShieldAlert className="mx-auto h-8 w-8 text-slate-500" />
-              <p className="mt-2 text-sm font-medium text-slate-300">
-                No se encontraron pagos registrados para este filtro.
-              </p>
-            </div>
+            <EmptyState
+              image={emptyImg}
+              title={account ? 'Todavía no hay pagos aquí' : 'Conecta MetaMask para ver tus pagos'}
+              text={account ? 'Crea el primero con el formulario de arriba.' : undefined}
+            />
           )}
         </div>
       </div>

@@ -211,7 +211,7 @@ contract DelayPayment {
         if (bytes(_agreementCID).length == 0) {
             revert PaymentErrors.InvalidCID();
         }
-        uint256 id = uint256(keccak256(abi.encodePacked(_debtor, counter)));
+        id = uint256(keccak256(abi.encodePacked(_debtor, counter)));
         counter += 1;
         Payment storage p = payments[id];
         p.debtor = _debtor;
